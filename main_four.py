@@ -189,7 +189,7 @@ SAVE_FILE = f"{RUN_TAG}.txt"
 if __name__ == "__main__":
     # everything below has a side effect (runs the MLE optimization, launches
     # worker processes, writes files) so it belongs behind this guard: with
-    # ProcessPoolExecutor, each worker re-imports this file, and without the
+    # ProcessPoolExecutor, each workerbas re-imports this file, and without the
     # guard it would re-run this whole driver (and spawn its own pool) on
     # import instead of just picking up the function definitions above.
 
