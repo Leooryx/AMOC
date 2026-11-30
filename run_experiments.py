@@ -468,7 +468,7 @@ def plot_poss_nec(exp_name, T_values, poss_values, nec_values, t_c, path):
     plt.axvline(x=t_c, color="red", linestyle="--", alpha=0.7, label=f"$t_c$ from MLE (~ {t_c:.1f})")
     plt.xlabel("Year")
     plt.ylabel("Credibility / Necessity")
-    plt.title(f"{exp_name}: OMP of observing AMOC collapse before time t")
+    plt.title(f"{exp_name}: OPM of observing AMOC collapse before time t")
     plt.grid(alpha=0.3)
     plt.legend()
     plt.savefig(path)
@@ -531,8 +531,9 @@ def run_experiment(exp_name):
     values = [all_params[p] for p in params]
 
     # 3) Possibility / necessity
-    time_for_predict = np.arange(2000, t_c + 20, 1 / 12)
-    T_values = np.linspace(time_for_predict[0], time_for_predict[-1], num=N_T_POINTS)
+    #time_for_predict = np.arange(2000, t_c + 20, 1 / 12)
+    #T_values = np.linspace(time_for_predict[0], time_for_predict[-1], num=N_T_POINTS)
+    T_values = np.linspace(2020, end_time, num=N_T_POINTS)
 
     poss_values, nec_values, opt = compute_poss_nec(
         exp_name, paths["poss_nec"], T_values, values, max_loglik_global, profiles, grids
