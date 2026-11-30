@@ -282,7 +282,7 @@ def solve(p: Params, t_end: float, N: int = 600, dt: float = 0.01, t_start: floa
 # Interface used by the inference script
 # --------------------------------------------------------------------------
 
-FP_GRID_N = 600     # cells on [border, FP_R]; dx ~ 0.03 for border=-14, FP_R=3
+FP_GRID_N = 300     # cells on [border, FP_R]; dx ~ 0.03 for border=-14, FP_R=3
 FP_DT = 0.05
 FP_R = 3.0          # right (reflecting) edge
 
@@ -307,7 +307,7 @@ def theta_to_fp_params(theta, t0: float) -> Params:
 # (the unstable equilibrium at t0), which reproduces the initial condition of the
 # previous moving-boundary version. If False, the Gaussian covers the whole domain
 # [border, r]; any initial mass below x_-(t0) then tips almost immediately after t0.
-FP_IC_ABOVE_UNSTABLE = True
+FP_IC_ABOVE_UNSTABLE = False 
 
 
 def tipping_curve_fp(theta, t0: float, T: float, N: int = FP_GRID_N, dt: float = FP_DT,
@@ -340,9 +340,12 @@ def proba_tip_before_fp(theta, T: float, t0: float,
 
     if T <= t0:
         return 0.0     # negligible pre-ramp noise-induced tipping
+    
+    t, P = tipping_curve_fp(theta, t0, T, N=N, dt=dt)
+    return float(P[-1])
 
     # maybe need to delete this
-    try:
+    """try:
         t, P = tipping_curve_fp(theta, t0, T, N=N, dt=dt)
         # The solve ends exactly at T, unless it stopped earlier because
         # S < S_tol (everything has tipped): then P[-1] ~ 1 is the answer.
@@ -352,4 +355,4 @@ def proba_tip_before_fp(theta, T: float, t0: float,
         # Rather than crash the whole optimization, report "no tipping" for
         # that one evaluation -- it will never be the maximizer of
         # possibility, which is all that matters for the supremum search.
-        return 0.0
+        return 0.0"""

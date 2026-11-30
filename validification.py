@@ -134,7 +134,6 @@ MC_PATH = os.path.join(VALIDIFIED, f"{VALIDIFIED}_mc_deviances.txt")
 SETTINGS_PATH = os.path.join(VALIDIFIED, f"{VALIDIFIED}_settings.json")
 MC_HEADER = "# sample\tattempts\tdeviance\n"
 
-
 # ----------------------------- the validified function ------------------------
 
 def validified(pars, wilks=WILKS):
