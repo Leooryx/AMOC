@@ -56,7 +56,7 @@ from example import joint_flattened, joint_true
 EXPERIMENTS = {
     "Baseline": joint,
     "Widened": joint_flattened,
-    "FP_transition": joint_true,
+    #"FP_transition": joint_true,
 }
 
 
@@ -64,7 +64,7 @@ EXPERIMENTS = {
 
 
 params = ["alpha", "mu", "sigma2", "tau", "a"]
-N_T_POINTS = 50
+N_T_POINTS = 40 #50
 
 
 # =============================================================================
@@ -461,11 +461,12 @@ def compute_poss_nec(exp_name, path, T_values, values, max_loglik_global, profil
 # Plots
 # =============================================================================
 
-def plot_poss_nec(exp_name, T_values, poss_values, nec_values, t_c, path):
+def plot_poss_nec(exp_name, T_values, poss_values, nec_values, t_c, path, t_star_MLE):
     plt.figure(figsize=(8, 5))
     plt.plot(T_values, poss_values, lw=2, color="blue", label=r"Credibility $\bar{P}(T_{tip} < t)$")
     plt.plot(T_values, nec_values, lw=2, color="orange", label=r"Necessity $N(T_{tip} < t)$")
-    plt.axvline(x=t_c, color="red", linestyle="--", alpha=0.7, label=f"$t_c$ from MLE (~ {t_c:.1f})")
+    plt.axvline(x=t_c, color="red", linestyle="--", alpha=0.7, label=f"$t_c$ from MLE (~{t_c:.1f})")
+    plt.axvline(x=t_star_MLE, color="green", linestyle="--", alpha=0.7, label=f'delayed tip from MLE (~{t_star_MLE:.2f})')
     plt.xlabel("Year")
     plt.ylabel("Credibility / Necessity")
     plt.title(f"{exp_name}: OPM of observing AMOC collapse before time t")
@@ -530,17 +531,23 @@ def run_experiment(exp_name):
     print(f"[{exp_name}] t_c value = {t_c}")
     values = [all_params[p] for p in params]
 
+    tau = all_params["tau"]
+    A = all_params["a"]
+    lambda0 = all_params["lambda0"]
+    scale = (tau / (A * abs(lambda0))) ** (1.0 / 3.0)
+    t_star_MLE = t_c +  2.33811 * scale + (1.0 / border) * scale
+    
     # 3) Possibility / necessity
     #time_for_predict = np.arange(2000, t_c + 20, 1 / 12)
     #T_values = np.linspace(time_for_predict[0], time_for_predict[-1], num=N_T_POINTS)
-    T_values = np.linspace(2020, end_time, num=N_T_POINTS)
+    T_values = np.linspace(2100, end_time, num=N_T_POINTS) # CAREFUL MODIF HERE FOR TEST
 
     poss_values, nec_values, opt = compute_poss_nec(
         exp_name, paths["poss_nec"], T_values, values, max_loglik_global, profiles, grids
     )
 
     # 4) Plots
-    plot_poss_nec(exp_name, T_values, poss_values, nec_values, t_c, paths["fig_poss"])
+    plot_poss_nec(exp_name, T_values, poss_values, nec_values, t_c, paths["fig_poss"], t_star_MLE)
     plot_evol_params(exp_name, T_values, opt, profiles, grids, t_c, paths["fig_evol"])
 
 

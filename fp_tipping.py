@@ -40,12 +40,7 @@ from typing import Optional
 import numpy as np
 from scipy.linalg import solve_banded
 
-
-# --------------------------------------------------------------------------
-# User settings
-# --------------------------------------------------------------------------
-
-border = -14.0      # fixed position of the absorbing boundary (tipping threshold)
+from constants import *
 
 
 # --------------------------------------------------------------------------
@@ -282,8 +277,8 @@ def solve(p: Params, t_end: float, N: int = 600, dt: float = 0.01, t_start: floa
 # Interface used by the inference script
 # --------------------------------------------------------------------------
 
-FP_GRID_N = 300     # cells on [border, FP_R]; dx ~ 0.03 for border=-14, FP_R=3
-FP_DT = 0.05
+FP_GRID_N = 200 #300     # cells on [border, FP_R]; dx ~ 0.03 for border=-14, FP_R=3
+FP_DT = 0.1 #0.05
 FP_R = 3.0          # right (reflecting) edge
 
 

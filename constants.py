@@ -10,7 +10,7 @@ start_year = 1870
 t0 = 1924.0
 end_year = 2200 
 end_time = end_year
-border = -14
+border = -140
 
 """full_time_seq = start_year + delta_t * np.arange(n)
 idx_t0 = np.searchsorted(full_time_seq, t0)
@@ -42,7 +42,7 @@ bounds = {
     'mu':    (0.0, 1.0),
     'sigma2': (0.01, 1.0),
     'tau':   (100.0, 400), #(100.0, 220.0) previously
-    'a':     (0.1, 2.0), #(0.1, 2.0)
+    'a':     (0.1, 2.0), #(0.1, 2.0) reduce !
 }
 
 grid_points = 40
