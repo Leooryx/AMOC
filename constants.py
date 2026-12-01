@@ -10,7 +10,7 @@ start_year = 1870
 t0 = 1924.0
 end_year = 2200 
 end_time = end_year
-border = -140
+border = -14
 
 """full_time_seq = start_year + delta_t * np.arange(n)
 idx_t0 = np.searchsorted(full_time_seq, t0)

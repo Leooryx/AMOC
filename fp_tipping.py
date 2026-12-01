@@ -339,15 +339,14 @@ def proba_tip_before_fp(theta, T: float, t0: float,
     t, P = tipping_curve_fp(theta, t0, T, N=N, dt=dt)
     return float(P[-1])
 
-    # maybe need to delete this
-    """try:
-        t, P = tipping_curve_fp(theta, t0, T, N=N, dt=dt)
-        # The solve ends exactly at T, unless it stopped earlier because
-        # S < S_tol (everything has tipped): then P[-1] ~ 1 is the answer.
-        return float(P[-1])
-    except Exception:
-        # Nelder-Mead can transiently probe pathological corners of theta.
-        # Rather than crash the whole optimization, report "no tipping" for
-        # that one evaluation -- it will never be the maximizer of
-        # possibility, which is all that matters for the supremum search.
-        return 0.0"""
+# new!
+def survival_fp(theta, T: float, t0: float,
+                N: int = FP_GRID_N, dt: float = FP_DT) -> float:
+    """P(T_tip > T | theta) directly from Fokker-Planck survival S(T)."""
+    if T <= t0:
+        return 1.0
+    p = theta_to_fp_params(theta, t0)
+    grid = Grid.make(N, p)
+    q0 = initial_condition(grid, p, t_start=t0, mean_x=theta[1], std_x=1.0)
+    sol = solve(p, t_end=T, N=N, dt=dt, theta=1.0, S_tol=1e-10, t_start=t0, q0=q0)
+    return float(np.clip(sol.S[-1], 0.0, 1.0))
