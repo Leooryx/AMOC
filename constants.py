@@ -8,7 +8,7 @@ n = len(df)
 delta_t = 1/12
 start_year = 1870
 t0 = 1924.0
-end_year = 2200 
+end_year = 2500 
 end_time = end_year
 border = -14
 

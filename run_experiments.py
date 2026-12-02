@@ -56,8 +56,9 @@ from example import joint_flattened, joint_true
 EXPERIMENTS = {
     "Baseline": joint,
     "Widened": joint_flattened,
-    #"FP_transition": joint_true,
+    "FP_transition": joint_true,
 }
+
 
 
 # =============================================================================
