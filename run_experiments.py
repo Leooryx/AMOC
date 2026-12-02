@@ -56,7 +56,7 @@ from example import joint_flattened, joint_true
 EXPERIMENTS = {
     "Baseline": joint,
     "Widened": joint_flattened,
-    "FP_transition": joint_true,
+    #"FP_transition": joint_true,
 }
 
 
@@ -161,7 +161,7 @@ def necessity_tipping_before(T, values, max_loglik_global, exp_name):
         f.write(f"T={T:.6f}\tnec={nec:.8e}\tmax_poss_contrary={max_poss_contrary:.8e}\tpost_x0={post_x0:.8e}\tproba_x0={proba_x0:.8e}\tsurv_x0={surv_x0:.8e}\tpost_res={post_res:.8e}\tproba_res={proba_res:.8e}\tsurv_res={surv_res:.8e}\tnit={res.nit}\tnfev={res.nfev}\tsuccess={res.success}\ttheta_res={[round(float(v), 6) for v in res.x]}\tmsg={res.message!r}\n")
     # ==== diagnostic =====
 
-    return nec
+    return {"necessity": nec, "best_theta_5d": res.x}
 
 
 # =============================================================================
@@ -367,18 +367,20 @@ def get_profiles(exp_name, max_loglik_global, best_params, path):
 # 3) Possibility / necessity (with checkpoint / resume)
 # -----------------------------------------------------------------------------
 
-N_COLS = 3 + 2 * len(params)  # T, poss, nec, theta (5), marginals (5)
-POSS_NEC_HEADER = "# T\tpossibility\tnecessity\t" + "\t".join(params) + "\t" \
-                  + "\t".join(f"marg_{p}" for p in params) + "\n"
+N_COLS = 3 + 3 * len(params)  # T, poss, nec, theta_poss (5), theta_nec, marginals (5)
+POSS_NEC_HEADER = (
+    "# T\tpossibility\tnecessity\t" 
+    + "\t".join(params) + "\t" \
+    + "\t".join(f"nec_{p}" for p in params) + "\t"
+    + "\t".join(f"marg_{p}" for p in params) + "\n"
+    )
 
 
-def _format_row(T, poss, nec, theta, profiles, grids):
-    margs = [marginal_at(profiles, grids, p, theta[k]) for k, p in enumerate(params)]
-    return "\t".join(f"{float(v):.8e}" for v in [T, poss, nec, *theta, *margs]) + "\n"
+def _format_row(T, poss, nec, theta_poss, theta_nec, profiles, grids):
+    margs = [marginal_at(profiles, grids, p, theta_poss[k]) for k, p in enumerate(params)]
+    return "\t".join(f"{float(v):.8e}" for v in [T, poss, nec, *theta_poss, *theta_nec, *margs]) + "\n"
 
-
-def load_poss_nec(exp_name, path, T_values, poss_values, nec_values, opt):
-    """Fill the arrays from the checkpoint file and return the index to resume from."""
+def load_poss_nec(exp_name, path, T_values, poss_values, nec_values, opt, opt_nec):
     if not (os.path.exists(path) and os.path.getsize(path) > 0):
         with open(path, "w") as f:
             f.write(POSS_NEC_HEADER)
@@ -390,7 +392,7 @@ def load_poss_nec(exp_name, path, T_values, poss_values, nec_values, opt):
             if not line.strip() or line.startswith("#"):
                 continue
             cols = line.split()
-            if len(cols) != N_COLS:   # e.g. a line truncated by a crash
+            if len(cols) != N_COLS:
                 corrupted = True
                 break
             rows.append(line)
@@ -405,17 +407,19 @@ def load_poss_nec(exp_name, path, T_values, poss_values, nec_values, opt):
             f.write(POSS_NEC_HEADER)
         return 0
 
-    if corrupted:  # keep only the valid lines
+    if corrupted:
         with open(path, "w") as f:
             f.write(POSS_NEC_HEADER)
             f.writelines(rows)
 
+    n_p = len(params)
     for idx, r in enumerate(rows):
         cols = [float(c) for c in r.split()]
         poss_values[idx] = cols[1]
         nec_values[idx] = cols[2]
         for k, p in enumerate(params):
             opt[p][idx] = cols[3 + k]
+            opt_nec[p][idx] = cols[3 + n_p + k]
 
     print(f"[{exp_name}] Checkpoint: {len(rows)}/{len(T_values)} points already calculated.")
     return len(rows)
@@ -426,21 +430,13 @@ def compute_poss_nec(exp_name, path, T_values, values, max_loglik_global, profil
     poss_values = np.zeros_like(T_values)
     nec_values = np.zeros_like(T_values)
     opt = {p: np.zeros_like(T_values) for p in params}
+    opt_nec = {p: np.zeros_like(T_values) for p in params}
 
-    start_idx = load_poss_nec(exp_name, path, T_values, poss_values, nec_values, opt)
-
-    # ------------------------------------------------------------------------
-    # All (T, branch) pairs are submitted as independent tasks; finished
-    # results are buffered until BOTH branches of the next not-yet-written
-    # index are ready, so the file is appended to in strict T order (needed
-    # by the checkpoint/resume logic).
-    # ------------------------------------------------------------------------
-
+    start_idx = load_poss_nec(exp_name, path, T_values, poss_values, nec_values, opt, opt_nec)
     pending = list(range(start_idx, N_pts))
 
     if pending:
         allocated_cpus = get_allocated_cpus()
-        # Leave 1-2 cores for system, OS overhead, and the main dispatch process
         max_workers = max(1, allocated_cpus - 2)
 
         print(f"Detected {allocated_cpus} allocated cgroup CPUs.")
@@ -453,17 +449,22 @@ def compute_poss_nec(exp_name, path, T_values, values, max_loglik_global, profil
         def _flush_ready(next_to_write):
             while next_to_write in results_poss and next_to_write in results_nec:
                 i = next_to_write
-                result = results_poss.pop(i)
-                nec = results_nec.pop(i)
+                res_poss = results_poss.pop(i)
+                res_nec = results_nec.pop(i)
 
-                poss_values[i] = result["possibility"]
+                poss_values[i] = res_poss["possibility"]
+                nec_values[i] = res_nec["necessity"]
                 for k, p in enumerate(params):
-                    opt[p][i] = result["best_theta_5d"][k]
-                nec_values[i] = nec
+                    opt[p][i] = res_poss["best_theta_5d"][k]
+                    opt_nec[p][i] = res_nec["best_theta_5d"][k]
 
                 with open(path, "a") as f:
-                    f.write(_format_row(T_values[i], poss_values[i], nec_values[i],
-                                        [opt[p][i] for p in params], profiles, grids))
+                    f.write(_format_row(
+                        T_values[i], poss_values[i], nec_values[i],
+                        [opt[p][i] for p in params],
+                        [opt_nec[p][i] for p in params],
+                        profiles, grids,
+                    ))
                     f.flush()
                 next_to_write += 1
             return next_to_write
@@ -483,7 +484,7 @@ def compute_poss_nec(exp_name, path, T_values, values, max_loglik_global, profil
     else:
         print(f"[{exp_name}] Possibility / necessity already complete.")
 
-    return poss_values, nec_values, opt
+    return poss_values, nec_values, opt, opt_nec
 
 
 # =============================================================================
@@ -495,7 +496,7 @@ def plot_poss_nec(exp_name, T_values, poss_values, nec_values, t_c, path, t_star
     plt.plot(T_values, poss_values, lw=2, color="blue", label=r"Credibility $\bar{P}(T_{tip} < t)$")
     plt.plot(T_values, nec_values, lw=2, color="orange", label=r"Necessity $N(T_{tip} < t)$")
     plt.axvline(x=t_c, color="red", linestyle="--", alpha=0.7, label=f"$t_c$ from MLE (~{t_c:.1f})")
-    plt.axvline(x=t_star_MLE, color="green", linestyle="--", alpha=0.7, label=f'delayed tip from MLE (~{t_star_MLE:.2f})')
+    #plt.axvline(x=t_star_MLE, color="green", linestyle="--", alpha=0.7, label=f'delayed tip from MLE (~{t_star_MLE:.2f})')
     plt.xlabel("Year")
     plt.ylabel("Credibility / Necessity")
     plt.title(f"{exp_name}: OPM of observing AMOC collapse before time t")
@@ -505,35 +506,45 @@ def plot_poss_nec(exp_name, T_values, poss_values, nec_values, t_c, path, t_star
     plt.close()
 
 
-def plot_evol_params(exp_name, T_values, opt, profiles, grids, t_c, path):
+def plot_evol_params(exp_name, T_values, opt, opt_nec, profiles, grids, t_c, path):
     cmap_byr = LinearSegmentedColormap.from_list("BlueYellowRed", ["blue", "yellow", "red"])
     labels = {"alpha": r"$\alpha$", "mu": r"$\mu$", "sigma2": r"$\sigma^2$", "tau": r"$\tau$", "a": r"$a$"}
 
-    fig, axes = plt.subplots(nrows=len(params), ncols=1, figsize=(7, 7), sharex=True, layout="constrained")
+    fig, axes = plt.subplots(
+        nrows=len(params), ncols=2, figsize=(12, 8), sharex=True, layout="constrained"
+    )
+    axes[0, 0].set_title("Credibility (Possibility)")
+    axes[0, 1].set_title("Necessity")
 
-    for ax, p_name in zip(axes, params):
-        y_data = opt[p_name]
-        marginal_values = marginal_at(profiles, grids, p_name, y_data)
+    line = None
+    for row_idx, p_name in enumerate(params):
+        for col_idx, opt_dict in enumerate((opt, opt_nec)):
+            ax = axes[row_idx, col_idx]
+            y_data = opt_dict[p_name]
+            marginal_values = marginal_at(profiles, grids, p_name, y_data)
 
-        points = np.array([T_values, y_data]).T.reshape(-1, 1, 2)
-        segments = np.concatenate([points[:-1], points[1:]], axis=1)
-        segment_colors = (marginal_values[:-1] + marginal_values[1:]) / 2
+            points = np.array([T_values, y_data]).T.reshape(-1, 1, 2)
+            segments = np.concatenate([points[:-1], points[1:]], axis=1)
+            segment_colors = (marginal_values[:-1] + marginal_values[1:]) / 2
 
-        lc = LineCollection(segments, cmap=cmap_byr, norm=plt.Normalize(0, 1))
-        lc.set_array(segment_colors)
-        lc.set_linewidth(2)
+            lc = LineCollection(segments, cmap=cmap_byr, norm=plt.Normalize(0, 1))
+            lc.set_array(segment_colors)
+            lc.set_linewidth(2)
 
-        line = ax.add_collection(lc)
-        ax.autoscale()
+            line = ax.add_collection(lc)
+            ax.autoscale()
 
-        ax.axvline(x=t_c, color="red", linestyle="--", alpha=0.7)
-        ax.set_ylabel(labels[p_name])
-        ax.set_title(f"Evolution of {labels[p_name]}")
-        ax.grid(alpha=0.3)
+            ax.axvline(x=t_c, color="red", linestyle="--", alpha=0.7)
+            if col_idx == 0:
+                ax.set_ylabel(labels[p_name])
+            ax.grid(alpha=0.3)
 
+    axes[-1, 0].set_xlabel("Year")
+    axes[-1, 1].set_xlabel("Year")
     fig.suptitle(exp_name)
-    cbar = fig.colorbar(line, ax=axes, orientation="vertical")
-    cbar.set_label("Marginal Possibility")
+    if line is not None:
+        cbar = fig.colorbar(line, ax=axes, orientation="vertical")
+        cbar.set_label("Marginal Possibility")
 
     plt.savefig(path)
     plt.close()
@@ -564,7 +575,7 @@ def run_experiment(exp_name):
     A = all_params["a"]
     lambda0 = all_params["lambda0"]
     scale = (tau / (A * abs(lambda0))) ** (1.0 / 3.0)
-    t_star_MLE = t_c +  2.33811 * scale + (1.0 / border) * scale
+    t_star_MLE = t_c +  2.33811 * scale - (1.0 / border) * scale
     
     # 3) Possibility / necessity
     #time_for_predict = np.arange(2000, t_c + 20, 1 / 12)
@@ -573,14 +584,13 @@ def run_experiment(exp_name):
     
     _atomic_write(paths["nec_diag"], "") # === diagnostic ===
     
-    poss_values, nec_values, opt = compute_poss_nec(
+    poss_values, nec_values, opt, opt_nec = compute_poss_nec(
         exp_name, paths["poss_nec"], T_values, values, max_loglik_global, profiles, grids
     )
 
     # 4) Plots
     plot_poss_nec(exp_name, T_values, poss_values, nec_values, t_c, paths["fig_poss"], t_star_MLE)
-    plot_evol_params(exp_name, T_values, opt, profiles, grids, t_c, paths["fig_evol"])
-
+    plot_evol_params(exp_name, T_values, opt, opt_nec, profiles, grids, t_c, paths["fig_evol"])
 
 if __name__ == "__main__":
     # Everything with side effects stays behind this guard: worker processes

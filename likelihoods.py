@@ -85,6 +85,7 @@ def pseudo_negloglik(pars):
     
     det_Dfh_half_inv = 1 / (a * delta_t * (Xupp - mu_seq) / 2 - 1)**2
     
+
     pen=0.004
     pen_term = pen * n * (1/a - 1) if a < 1 else 0
     
@@ -148,12 +149,12 @@ def joint(pars):
     
     det_Dfh = 1 / (a * delta_t * (Xupp_ns - mu_seq) / 2 - 1)**2
     
+    # removed penalty
     pen_term = 0.004 * n_ns * (1/a - 1) if a < 1 else 0
     
     ll_ns = - np.sum(np.log(var_part_ns)) - np.sum(m_part_ns**2 / var_part_ns) + \
              2 * np.sum(np.log(det_Dfh)) - pen_term
              
-    # La log-vraisemblance totale est la somme des deux phases
     joint_ll = ll_ou + ll_ns
     return -joint_ll  
 

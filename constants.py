@@ -8,7 +8,7 @@ n = len(df)
 delta_t = 1/12
 start_year = 1870
 t0 = 1924.0
-end_year = 2500 
+end_year = 2300 
 end_time = end_year
 border = -14
 
@@ -41,11 +41,11 @@ bounds = {
     'alpha': (1.0, 5.0),
     'mu':    (0.0, 1.0),
     'sigma2': (0.01, 1.0),
-    'tau':   (100.0, 400), #(100.0, 220.0) previously
+    'tau':   (100.0, 600), #(100.0, 220.0) previously
     'a':     (0.1, 2.0), #(0.1, 2.0) reduce !
 }
 
-grid_points = 40
+grid_points = 50
 
 intervals = {
     'alpha': np.linspace(*bounds['alpha'], grid_points),
