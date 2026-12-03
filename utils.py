@@ -22,64 +22,43 @@ def S_onestep(sigma, lambda_val, m, a, Xt):
     return Xt_plus_1
 
 
-def X_traj(params, X0, Ymax=1000000):
-
-    deterministic_tip = False
-    first_passage = False
-    rebound = False
-    
-    alpha = params["alpha"]
-    mu    = params["mu"]
-    sigma2 = params["sigma2"]
-    sigma = sigma2**0.5
-    tau   = params["tau"]
-    a     = params["a"]
-    lambda0 = params["lambda0"] #need to concatenate dictionaries of estimated parameters!
+def X_traj(params, x0, border, t_start=1870.0, t_end=2500.0, delta_t=1.0 / 12.0):
+    """Simulate a trajectory and record when X crosses below `border`."""
+    sigma = params["sigma2"] ** 0.5
+    tau = params["tau"]
+    a = params["a"]
+    lambda0 = params["lambda0"]
     m = params["m"]
     t_c = params["t_c"]
 
-    duration_bef_ramping = t0 - 1870
-    
-    Y = 0
-    X = X0
-    Xtraj = [X]
-    barrier = m - np.sqrt(-lambda0 / a)
+    t = t_start
+    x = x0
+    xtraj = [x]
+    tip_time = None
 
-    # stationary phase
-    while X > barrier and Y < duration_bef_ramping / delta_t:
-        X = S_onestep(sigma=sigma, lambda_val=lambda0, m=m, a=a, Xt=X)
-        Xtraj.append(X)
-        Y += 1
-    
-    # non stationary phase
-    while Y < Ymax:
-        time = delta_t * (Y - duration_bef_ramping / delta_t)
-        current_lambda = lambda0 * (1 - time / tau)
+    while t < t_end:
+        if t < t0:
+            current_lambda = lambda0
+        else:
+            current_lambda = lambda0 * (1.0 - (t - t0) / tau)
 
-        if current_lambda >= 0: # means deterministic tipping
-            deterministic_tip = True
+        x = S_onestep(sigma=sigma,lambda_val=current_lambda,m=m,a=a,Xt=x)
+        t += delta_t
+        xtraj.append(x)
+
+        if x <= border:
+            tip_time = t
             break
 
-        barrier = m - np.sqrt(-current_lambda / a)
-        X = S_onestep(sigma=sigma, lambda_val = current_lambda, m=m, a=a, Xt=X)
-        Xtraj.append(X)
-        Y += 1
+    tipped = tip_time is not None
+    tip_bef_t_c = bool(tipped and tip_time < t_c)
 
-        if X <= barrier and X > -3: #if happens before current_lambda >= 0, it is a noise-induced tipping
-            first_passage = True
-            #break 
-            # we continue even after we pass the border
-        
-        if first_passage and X > barrier:
-            rebound = True
-    
-    Y = Y * delta_t + 1870
-    
-    if Y > t_c: # we count Y in unit of month, it can therefore be above t_c, which is in absolute time unit
-        Y = t_c
-    
-    
-    return {"FPT": Y, "X" : np.array(Xtraj), "deterministic_tip": deterministic_tip, "rebound": rebound} # First Passage Time
+    return {
+        "tipped": tipped,
+        "tip": tip_time,
+        "X": np.array(xtraj),
+        "tip_bef_t_c": tip_bef_t_c,
+    }
 
 
 

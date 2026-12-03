@@ -4,6 +4,8 @@ Post-processing of the files written by run_experiments.py.
 Per experiment (written in the experiment folder `<exp>/`):
     <exp>_hist_box<size>.png             increase of credibility / necessity per bin
     <exp>_credibility_intervals.txt      95% credibility interval of every parameter (+ t_c)
+    <exp>_tipping_density_M<M>.png       M simulations at the MLE + empirical / EK / FP
+                                         densities of the tipping time
 
 Across experiments (written in `outputs/`):
     Baseline_vs_Widened_possTip.png      cumulative credibility / necessity (Widened dotted)
@@ -177,6 +179,116 @@ def write_credibility_intervals(exp_name, level=CI_LEVEL):
     return path
 
 
+# =============================================================================
+# 3) M simulations at the MLE + densities of the tipping time
+# =============================================================================
+
+def plot_tipping_time_density(exp_name, M=1000, n_draw=50, seed=0, t_end=2500.0):
+    """Runs M trajectories with the MLE parameters of `exp_name` (x_traj, absorbed
+    at `border`) and plots on one figure:
+      - n_draw of the M trajectories (grey; all M are used for the empirical density)
+      - stable m + sqrt(|lambda|/A) (solid blue) and unstable m - sqrt(|lambda|/A)
+        (dotted blue) positions, drawn while lambda(t) < 0
+      - t_c (dotted red) and t_star_MLE (dotted green)
+      - tipping-time densities on a second y-axis: empirical KDE (dotted black),
+        Eyring-Kramers (dashed black), Fokker-Planck (solid black).
+    Simulations start at t0 with X0 ~ N(mu, 1), the same initial law as the FP
+    solver (tipping_curve_fp), so that the three densities are comparable.
+    The empirical density is multiplied by the fraction of paths that tipped
+    before t_end, so it has the same normalisation as the FP density."""
+    import fp_tipping as fp
+    from scipy.stats import gaussian_kde
+
+    if seed is not None:
+        np.random.seed(seed)  # x_traj uses np.random
+
+    mle = load_mle(exp_name)
+    best = mle["best_params"]
+    theta = [best[p] for p in params]
+    p_full = {**mle["other_params"], **best}
+    p_full["t0"] = t0
+    p_full["t_c"] = best["tau"] + t0
+    a, m, lambda0, tau = p_full["a"], p_full["m"], p_full["lambda0"], p_full["tau"]
+    t_c = p_full["t_c"]
+    scale = (tau / (a * abs(lambda0))) ** (1.0 / 3.0)
+    t_star_MLE = t_c + 2.33811 * scale - (1.0 / border) * scale
+
+    # --- M simulations --------------------------------------------------------
+    tips, drawn = [], []
+    for j in range(M):
+        X0 = best["mu"] + np.random.normal(0, 1)
+        res = X_traj(p_full, X0, border, t_start=t0, t_end=t_end, delta_t=delta_t)
+        if res["tipped"]:
+            tips.append(res["tip"])
+        if j < n_draw:
+            drawn.append(res["X"])
+    tips = np.asarray(tips)
+    frac_tipped = tips.size / M
+
+    # time window of the plot
+    t_hi = max(t_star_MLE, np.quantile(tips, 0.995) if tips.size else t_c) + 15.0
+    t_hi = min(t_hi, t_end)
+    t_grid = np.linspace(t0, t_hi, 2000)
+
+    # --- densities --------------------------------------------------------------
+    emp = gaussian_kde(tips)(t_grid) * frac_tipped if tips.size > 1 else None
+
+    ek = proba_tipping_threshold(t_hi, best, work_density=True)["density"](t_grid)
+
+    p_fp = fp.theta_to_fp_params(theta, t0)
+    grid = fp.Grid.make(fp.FP_GRID_N, p_fp)
+    q0 = fp.initial_condition(grid, p_fp, t_start=t0, mean_x=best["mu"], std_x=1.0)
+    sol = fp.solve(p_fp, t_end=t_hi, N=fp.FP_GRID_N, dt=fp.FP_DT, theta=1.0,
+                   t_start=t0, q0=q0)
+
+    # --- stable / unstable positions -------------------------------------------
+    lam_t = np.where(t_grid < t0, lambda0, lambda0 * (1.0 - (t_grid - t0) / tau))
+    root = np.where(lam_t < 0, np.sqrt(np.abs(lam_t) / a), np.nan)
+    stable, unstable = m + root, m - root
+
+    # --- figure -----------------------------------------------------------------
+    fig, ax = plt.subplots(figsize=(11, 5))
+    for k, X in enumerate(drawn):
+        ax.plot(t0 + np.arange(len(X)) * delta_t, X, color="grey", lw=0.5, alpha=0.3,
+                label=f"Simulated paths ({len(drawn)} of {M})" if k == 0 else None)
+    ax.plot(t_grid, stable, color="blue", lw=1.5, label=r"Stable state $m+\sqrt{|\lambda|/A}$")
+    ax.plot(t_grid, unstable, color="blue", lw=1.5, ls=":",
+            label=r"Unstable state $m-\sqrt{|\lambda|/A}$")
+    ax.axvline(t_c, color="red", ls=":", lw=1.5, label=f"$t_c$ (~ {t_c:.1f})")
+    ax.axvline(t_star_MLE, color="green", ls=":", lw=1.5,
+               label=f"$t^*_{{MLE}}$ (~ {t_star_MLE:.1f})")
+    ax.set_ylim(-4, 1.5)
+    ax.set_xlim(t0, t_hi)
+    ax.set_xlabel("Year")
+    ax.set_ylabel("$X_t$ State")
+    ax.grid(True, ls=":", alpha=0.4)
+
+    ax2 = ax.twinx()
+    if emp is not None:
+        ax2.plot(t_grid, emp, color="black", ls=":", lw=1.8, label=f"Empirical density (M = {M})")
+    ax2.plot(t_grid, ek, color="black", ls="--", lw=1.5, label="EK density")
+    ax2.plot(sol.t, sol.f, color="black", ls="-", lw=1.5, label="FP density")
+    ax2.set_ylim(bottom=0)
+    ax2.set_ylabel("Tipping-time density")
+
+    h1, l1 = ax.get_legend_handles_labels()
+    h2, l2 = ax2.get_legend_handles_labels()
+    leg = ax.legend(h1 + h2, l1 + l2, loc="lower left", fontsize=8)
+    for h in leg.legend_handles:
+        h.set_alpha(1)
+    ax.set_title(f"{exp_name}: {M} simulations at the MLE and tipping-time densities")
+    fig.tight_layout()
+
+    path = os.path.join(exp_name, f"{exp_name}_tipping_density_M{M}.png")
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+    print(f"[{exp_name}] {tips.size}/{M} paths tipped before {t_end:g}; "
+          f"mean tipping time {tips.mean() if tips.size else np.nan:.2f}, "
+          f"t_c = {t_c:.2f}, t*_MLE = {t_star_MLE:.2f}")
+    return path
+
+
 def analyse_experiment(exp_name, box_sizes):
     if not experiment_is_complete(exp_name):
         print(f"[{exp_name}] files missing, skipped.")
@@ -186,6 +298,7 @@ def analyse_experiment(exp_name, box_sizes):
     for box in box_sizes:
         print(f"[{exp_name}] wrote {plot_histograms(exp_name, box, t_c)}")
     print(f"[{exp_name}] wrote {write_credibility_intervals(exp_name)}")
+    print(f"[{exp_name}] wrote {plot_tipping_time_density(exp_name, M=1000)}")
 
 
 # =============================================================================
@@ -262,98 +375,6 @@ def plot_compare_marginals(exp_names=("Baseline", "Widened"), linestyles=("-", "
     return path
 
 
-# =============================================================================
-# outputs/ 2) Monte Carlo trajectories for several parameter sets
-# =============================================================================
-
-
-
-def joint_possibility(theta, likelihood, max_loglik):
-    """exp(-likelihood(theta) - max_loglik): possibility of the parameter set."""
-    return float(np.clip(np.exp(-likelihood(list(theta)) - max_loglik), 0.0, 1.0))
-
-
-def plot_monte_carlo(param_sets, num_sim=3, exp_name="Baseline", seed=None,
-                     alpha_min=0.1, alpha_max=0.6):
-    """`param_sets`: list of [alpha, mu, sigma2, tau, a] (lists or dicts).
-    Each set gets one random color (the same for all its n_sim trajectories) and
-    a transparency that grows with its joint possibility under `exp_name`'s
-    likelihood: alpha = alpha_min + (alpha_max - alpha_min) * possibility.
-    Parameters other than the 5 above (lambda0, m) are taken from the MLE of
-    `exp_name`; t_c = tau + ORIGIN_YEAR."""
-    from run_experiments import EXPERIMENTS   # heavy imports only when needed
-    from constants import delta_t, t0
-    from utils import X_traj
- 
-    rng = np.random.default_rng(seed)
-    if seed is not None:
-        np.random.seed(seed)  # X0 and X_traj use np.random
- 
-    likelihood = EXPERIMENTS[exp_name]
-    mle = load_mle(exp_name)
-    max_loglik = mle["max_loglik_global"]
- 
-    plt.figure(figsize=(10, 4))
-    plt.ylim(-3,1)
-    summary = []
- 
-    for k, s in enumerate(param_sets):
-        theta = [s[p] for p in params] if isinstance(s, dict) else list(s)
-        poss = joint_possibility(theta, likelihood, max_loglik)
-        COLORS = ["orange", "pink", "black", "black"] 
-        color = to_rgb(COLORS[k % len(COLORS)])
-        line_alpha = 0.5 #alpha_min + (alpha_max - alpha_min) * poss
- 
-        p_full = {**mle["other_params"], **dict(zip(params, theta))}
-        p_full["t_c"] = p_full["tau"] + ORIGIN_YEAR
-        #barrier = p_full["m"] + np.sqrt(-p_full["lambda0"] / p_full["a"])  # stationary-phase barrier
- 
-        fpts = []
-        for j in range(num_sim):
-            # we start not far from the stable position
-            X0 = p_full["m"] + np.sqrt(-p_full["lambda0"] / p_full["a"]) + np.random.normal(0, 1)
-            sim_result = X_traj(p_full, X0)
-            fpts.append(sim_result["FPT"])
- 
-            time_axis = 1870 + np.arange(len(sim_result["X"])) * delta_t
-            plt.plot(time_axis, sim_result["X"], color=color, alpha=line_alpha,
-                     label=f"Simulated AMOC paths, set {k + 1} (possibility = {poss:.3f})" if j == 0 else None)
- 
-        mean_fpt = float(np.mean(fpts))
-        print(f"[{exp_name}] set {k + 1}: mean tipping time: {mean_fpt:.2f} years")
-        summary.append((k + 1, theta, poss, color, mean_fpt))
- 
-    #plt.axvline(x=t0, color="red", linestyle="--", label="Ramping starts ($T_0$)")
- 
-    # Barrier (tipping threshold): one black line if all sets share it, otherwise one per set in its color
-    #barriers = [row[4] for row in summary]
-    """if np.allclose(barriers, barriers[0]):
-        plt.axhline(y=barriers[0], color="black", linestyle=":", label="Barrier (Tipping Threshold)")
-    else:
-        for k, _, _, color, barrier, _ in summary:
-            plt.axhline(y=barrier, color=color, linestyle=":", label=f"Barrier (Tipping Threshold), set {k}")"""
- 
-    plt.xlabel("Time")
-    plt.ylabel("$X_t$ State")
-    plt.title(f"AMOC trajectory simulation ({exp_name}, {num_sim} paths per set)")
-    leg = plt.legend()
-    for h in leg.legend_handles:   # legend lines fully opaque
-        h.set_alpha(1)
-    plt.grid(True, alpha=0.3)
- 
-    fig_path = os.path.join(OUTPUTS_DIR, f"{exp_name}_MC_trajectories.png")
-    plt.savefig(fig_path)
-    plt.close()
- 
-    txt_path = os.path.join(OUTPUTS_DIR, f"{exp_name}_MC_param_sets.txt")
-    with open(txt_path, "w") as f:
-        f.write(f"# n_sim = {num_sim}, seed = {seed}, likelihood of {exp_name}\n")
-        f.write("# set\t" + "\t".join(params) + "\tpossibility\tmedian_FPT\tcolor_rgb\n")
-        for k, theta, poss, color, median_fpt in summary:
-            f.write(f"{k}\t" + "\t".join(f"{v:.6g}" for v in theta)
-                    + f"\t{poss:.6g}\t{median_fpt:.2f}\t"
-                    + ",".join(f"{c:.3f}" for c in color) + "\n")
-    return fig_path, txt_path
 
 
 # =============================================================================
@@ -381,10 +402,13 @@ if __name__ == "__main__":
         best = load_mle(MC_EXPERIMENT)["best_params"]
         profiles, grids = load_profiles(MC_EXPERIMENT)
         tau_lo, tau_up, _, _ = credibility_interval(grids["tau"], profiles["tau"])
+        
+        print(f"wrote {plot_compare_marginals(('Baseline', 'Widened'))}")
+
+        # old code for printing simulations with diff poss values. 
         mle_set = [best[p] for p in params]
         PARAM_SETS = [
             mle_set,
             [3.06, 0.25, 0.55, 140.63, 0.86]
         ]
-        print("wrote", *plot_monte_carlo(PARAM_SETS, num_sim=3, exp_name=MC_EXPERIMENT, seed=0))
-        print(f"wrote {plot_compare_marginals(('Baseline', 'Widened'))}")
+        
