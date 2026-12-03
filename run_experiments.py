@@ -26,7 +26,8 @@ os.environ["NUMEXPR_NUM_THREADS"] = "1"
 
 import json
 from functools import lru_cache
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from collections import deque
+from concurrent.futures import ProcessPoolExecutor, as_completed, wait, FIRST_COMPLETED
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -56,7 +57,7 @@ from example import joint_flattened, joint_true
 EXPERIMENTS = {
     "Baseline": joint,
     "Widened": joint_flattened,
-    "FP_transition": joint_true,
+    #"FP_transition": joint_true,
 }
 
 
@@ -316,41 +317,89 @@ def load_profiles(path, grids, profiles, done):
         f.writelines(valid)
  
  
+PROFILE_THRESHOLD = 0.01
+
+
 def get_profiles(exp_name, max_loglik_global, best_params, path):
+    """Marginal possibility profiles, computed outward from the MLE.
+
+    Each profile is computed on both sides of the MLE, nearest points first.
+    On each side, as soon as a point is below PROFILE_THRESHOLD, the points
+    farther out are not computed and get the value 0 (unimodal profiles)."""
     grids = profile_grids(best_params)
     profiles = {p: np.zeros(len(grids[p])) for p in params}
     done = {p: np.zeros(len(grids[p]), dtype=bool) for p in params}
- 
+
     load_profiles(path, grids, profiles, done)
- 
-    pending = [(p, i) for p in params for i in np.flatnonzero(~done[p])]
-    n_total = sum(len(grids[p]) for p in params)
- 
-    if not pending:
+
+    i_mle = {p: int(np.argmin(np.abs(grids[p] - best_params[p]))) for p in params}
+    # stop[(p, side)]: distance (in grid steps from the MLE) of the nearest point
+    # below the threshold on that side; points farther out are skipped.
+    stop = {(p, s): np.inf for p in params for s in (-1, 1)}
+
+    def _side_dist(p, i):
+        d = int(i) - i_mle[p]
+        return (1 if d > 0 else -1), abs(d)
+
+    def _update_stop(p, i, value):
+        side, d = _side_dist(p, i)
+        if d > 0 and value < PROFILE_THRESHOLD:
+            stop[(p, side)] = min(stop[(p, side)], d)
+
+    def _needed(p, i):
+        side, d = _side_dist(p, i)
+        return d == 0 or d < stop[(p, side)]
+
+    for p in params:  # resume: rebuild the cut-offs from the checkpoint
+        for i in np.flatnonzero(done[p]):
+            _update_stop(p, i, profiles[p][i])
+
+    # every missing point, nearest to the MLE first (all parameters interleaved)
+    queue = deque(sorted(((p, int(i)) for p in params for i in np.flatnonzero(~done[p])),
+                         key=lambda pi: _side_dist(*pi)[1]))
+
+    if not any(_needed(p, i) for p, i in queue):
         print(f"[{exp_name}] Marginal profiles loaded from {path}")
-        return profiles, grids
- 
-    print(f"[{exp_name}] Profiles checkpoint: {n_total - len(pending)}/{n_total} points already calculated.")
- 
-    allocated_cpus = get_allocated_cpus()
-    max_workers = max(1, allocated_cpus - 2)
-    print(f"[{exp_name}] Computing {len(pending)} profile points "
-          f"on {max_workers} parallel worker processes...")
- 
-    with ProcessPoolExecutor(max_workers=max_workers) as ex, open(path, "a") as f:
-        futures = [
-            ex.submit(_profile_point_worker,
-                      (exp_name, p, i, grids[p][i], best_params, max_loglik_global))
-            for p, i in pending
-        ]
-        for fut in tqdm(as_completed(futures), total=len(futures),
-                        desc=f"{exp_name}: marginal profiles (parallel)"):
-            p, i, value = fut.result()
-            profiles[p][i] = value
-            f.write(f"{p}\t{grids[p][i]:.8e}\t{value:.8e}\n")
-            f.flush()
- 
-    # Final, ordered version of the file
+    else:
+        max_workers = max(1, get_allocated_cpus() - 2)
+        print(f"[{exp_name}] Computing up to {len(queue)} profile points on {max_workers} "
+              f"parallel worker processes (cut-off below {PROFILE_THRESHOLD})...")
+        pbar = tqdm(total=len(queue), desc=f"{exp_name}: marginal profiles")
+        running = set()
+
+        with ProcessPoolExecutor(max_workers=max_workers) as ex, open(path, "a") as f:
+
+            def _submit_more():
+                while queue and len(running) < max_workers:
+                    p, i = queue.popleft()
+                    if not _needed(p, i):  # beyond the cut-off: stays 0
+                        pbar.update(1)
+                        continue
+                    running.add(ex.submit(_profile_point_worker,
+                                          (exp_name, p, i, grids[p][i], best_params, max_loglik_global)))
+
+            _submit_more()
+            while running:
+                finished, _ = wait(running, return_when=FIRST_COMPLETED)
+                running.difference_update(finished)
+                for fut in finished:
+                    p, i, value = fut.result()
+                    profiles[p][i] = value
+                    _update_stop(p, i, value)
+                    f.write(f"{p}\t{grids[p][i]:.8e}\t{value:.8e}\n")
+                    f.flush()
+                    pbar.update(1)
+                _submit_more()
+        pbar.close()
+
+    # Everything beyond the cut-off is 0 (including points that were already
+    # running when the cut-off was found), so the result does not depend on timing.
+    for p in params:
+        for i in range(len(grids[p])):
+            if not _needed(p, i) and _side_dist(p, i)[1] > stop[(p, _side_dist(p, i)[0])]:
+                profiles[p][i] = 0.0
+
+    # Final, ordered version of the file (skipped points written as 0)
     lines = [PROFILES_HEADER.rstrip("\n")]
     for p in params:
         for x, y in zip(grids[p], profiles[p]):
@@ -423,7 +472,16 @@ def load_poss_nec(exp_name, path, T_values, poss_values, nec_values, opt, opt_ne
     return len(rows)
 
 
+FREEZE_THRESHOLD = 0.99
+KINDS = ("possibility", "necessity")
+
+
 def compute_poss_nec(exp_name, path, T_values, values, max_loglik_global, profiles, grids):
+    """Possibility / necessity on the T grid, in increasing T.
+
+    As soon as a quantity reaches FREEZE_THRESHOLD at some T, it is no longer
+    computed for larger T: its value and optimal theta are copied from that T
+    (they are still written to the file, one row per T as before)."""
     N_pts = len(T_values)
     poss_values = np.zeros_like(T_values)
     nec_values = np.zeros_like(T_values)
@@ -431,57 +489,93 @@ def compute_poss_nec(exp_name, path, T_values, values, max_loglik_global, profil
     opt_nec = {p: np.zeros_like(T_values) for p in params}
 
     start_idx = load_poss_nec(exp_name, path, T_values, poss_values, nec_values, opt, opt_nec)
+
+    # frozen[kind]: the result reused for every larger T (None = not frozen yet)
+    # stop[kind]:   smallest index known to be >= threshold (no job submitted beyond it)
+    frozen = {k: None for k in KINDS}
+    stop = {k: N_pts for k in KINDS}
+    for j in range(start_idx):  # resume: rebuild the frozen state from the file
+        for kind, vals, theta in (("possibility", poss_values, opt),
+                                  ("necessity", nec_values, opt_nec)):
+            if frozen[kind] is None and vals[j] >= FREEZE_THRESHOLD:
+                frozen[kind] = {kind: vals[j], "best_theta_5d": [theta[p][j] for p in params]}
+                stop[kind] = j
+
     pending = list(range(start_idx, N_pts))
-
-    if pending:
-        allocated_cpus = get_allocated_cpus()
-        max_workers = max(1, allocated_cpus - 2)
-
-        print(f"Detected {allocated_cpus} allocated cgroup CPUs.")
-        print(f"[{exp_name}] Computing {len(pending)} T points x 2 (possibility, necessity) "
-              f"on {max_workers} parallel worker processes...")
-
-        results_poss, results_nec = {}, {}
-        next_to_write = start_idx
-
-        def _flush_ready(next_to_write):
-            while next_to_write in results_poss and next_to_write in results_nec:
-                i = next_to_write
-                res_poss = results_poss.pop(i)
-                res_nec = results_nec.pop(i)
-
-                poss_values[i] = res_poss["possibility"]
-                nec_values[i] = res_nec["necessity"]
-                for k, p in enumerate(params):
-                    opt[p][i] = res_poss["best_theta_5d"][k]
-                    opt_nec[p][i] = res_nec["best_theta_5d"][k]
-
-                with open(path, "a") as f:
-                    f.write(_format_row(
-                        T_values[i], poss_values[i], nec_values[i],
-                        [opt[p][i] for p in params],
-                        [opt_nec[p][i] for p in params],
-                        profiles, grids,
-                    ))
-                    f.flush()
-                next_to_write += 1
-            return next_to_write
-
-        with ProcessPoolExecutor(max_workers=max_workers) as ex:
-            futures = []
-            for i in reversed(pending):
-                T = T_values[i]
-                futures.append(ex.submit(_possibility_worker, (i, T, values, max_loglik_global, exp_name)))
-                futures.append(ex.submit(_necessity_worker, (i, T, values, max_loglik_global, exp_name)))
-
-            for fut in tqdm(as_completed(futures), total=len(futures),
-                            desc=f"{exp_name}: possibility & necessity (parallel)"):
-                i, kind, payload = fut.result()
-                (results_poss if kind == "possibility" else results_nec)[i] = payload
-                next_to_write = _flush_ready(next_to_write)
-    else:
+    if not pending:
         print(f"[{exp_name}] Possibility / necessity already complete.")
+        return poss_values, nec_values, opt, opt_nec
 
+    max_workers = max(1, get_allocated_cpus() - 2)
+    print(f"[{exp_name}] Computing up to {len(pending)} T points x 2 "
+          f"on {max_workers} parallel worker processes (freeze at {FREEZE_THRESHOLD})...")
+
+    results = {k: {} for k in KINDS}
+    next_to_write = start_idx
+    pbar = tqdm(total=len(pending), desc=f"{exp_name}: possibility & necessity")
+
+    def _get(kind, i):
+        return frozen[kind] if frozen[kind] is not None else results[kind].get(i)
+
+    def _flush_ready(next_to_write):
+        """Write the rows in T order, as soon as both quantities are known."""
+        while next_to_write < N_pts:
+            i = next_to_write
+            res_poss, res_nec = _get("possibility", i), _get("necessity", i)
+            if res_poss is None or res_nec is None:
+                break
+            for kind, r in (("possibility", res_poss), ("necessity", res_nec)):
+                if frozen[kind] is None and r[kind] >= FREEZE_THRESHOLD:
+                    frozen[kind] = r
+                    #print(f"\n[{exp_name}] {kind} >= {FREEZE_THRESHOLD} at T={T_values[i]:.1f}: frozen from here on.")
+                results[kind].pop(i, None)
+
+            poss_values[i] = res_poss["possibility"]
+            nec_values[i] = res_nec["necessity"]
+            for k, p in enumerate(params):
+                opt[p][i] = res_poss["best_theta_5d"][k]
+                opt_nec[p][i] = res_nec["best_theta_5d"][k]
+
+            with open(path, "a") as f:
+                f.write(_format_row(
+                    T_values[i], poss_values[i], nec_values[i],
+                    [opt[p][i] for p in params],
+                    [opt_nec[p][i] for p in params],
+                    profiles, grids,
+                ))
+            next_to_write += 1
+            pbar.update(1)
+        return next_to_write
+
+    workers = {"possibility": _possibility_worker, "necessity": _necessity_worker}
+    queue = deque((i, kind) for i in pending for kind in KINDS)  # increasing T
+    running = set()
+
+    with ProcessPoolExecutor(max_workers=max_workers) as ex:
+
+        def _submit_more():
+            while queue and len(running) < max_workers:
+                i, kind = queue.popleft()
+                if i > stop[kind]:  # already known to be frozen at this T
+                    continue
+                running.add(ex.submit(workers[kind],
+                                      (i, T_values[i], values, max_loglik_global, exp_name)))
+
+        next_to_write = _flush_ready(next_to_write)  # rows already frozen at resume
+        _submit_more()
+        while running:
+            done, _ = wait(running, return_when=FIRST_COMPLETED)
+            running.difference_update(done)
+            for fut in done:
+                i, kind, payload = fut.result()
+                results[kind][i] = payload
+                if payload[kind] >= FREEZE_THRESHOLD:
+                    stop[kind] = min(stop[kind], i)
+            next_to_write = _flush_ready(next_to_write)
+            _submit_more()
+
+    _flush_ready(next_to_write)
+    pbar.close()
     return poss_values, nec_values, opt, opt_nec
 
 
