@@ -1,66 +1,51 @@
 """
-Numerical transition densities of the saddle-node ("fold") tipping model
+Numba-accelerated transition densities for the saddle-node ("fold") tipping model
 
     dX_t = -[A (X_t - m)^2 + lambda(t)] dt + sigma dW_t,
+    lambda(t) = lambda0 * (1 - 1{t >= t0} * (t - t0) / tau_r).
 
-    lambda(t) = lambda0 * (1 - 1{t >= t0} * (t - t0) / tau_r),
+Same model, windows, regularized initial condition, Scharfetter-Gummel /
+Chang-Cooper scheme and theta-method (with Rannacher start-up) as the numpy
+version, with the same public interface:
 
-obtained by solving, for every observed transition (x_{k-1}, t_{k-1}) -> t_k,
-the forward Kolmogorov / Fokker-Planck equation
+    Params, transition_densities, transition_densities_theta,
+    theta_to_fp_params, TransitionSolution (.pdf, .bhattacharyya),
+    lna_gaussian_pdf, x_escape
 
-    p_t = -d_x[ b(x,t) p - (sigma^2/2) p_x ],     p(x, t_{k-1}) = delta(x - x_{k-1}),
+What changed for speed
+----------------------
+1. No block-diagonal system. The numpy version stacks all n transitions into
+   one (n*N)-banded matrix so that a single solve_banded call handles them
+   all. The blocks don't interact, so here each transition is solved on its
+   own: a compiled loop over its time steps, a Thomas solve per step, and
+   all scratch arrays preallocated. The arithmetic is the same.
+2. Transitions run in parallel (prange) across CPU cores. Pass
+   parallel=False if you already parallelize at a higher level (several
+   thetas or chains in different processes), to avoid oversubscribing cores.
+3. B(w) and B(-w) come from one expm1 call: B(w) = B(-w) * exp(-w).
+4. Before the ramp (t < t0) lambda is constant, so the operator is built
+   once and reused instead of being rebuilt every step (exact).
+5. The LNA window computation (RK4) is compiled too, one transition per
+   iteration, again in parallel.
 
-with b(x,t) = -(A (x-m)^2 + lambda(t)).
-
-This is an adaptation of fp_tipping.py (first-passage-time solver). Same
-Scharfetter-Gummel / Chang-Cooper finite-volume scheme, same theta-method
-time stepping, same y in [0,1] grid. What changed, and why:
-
-  1. Boundaries. There is no absorbing threshold at ell(t) any more: the true
-     process can cross the unstable equilibrium and come back, so absorbing
-     there would bias p. Each transition gets its own FIXED window
-     [x_lo, x_hi] (so the Landau map y = (x - x_lo)/(x_hi - x_lo) has zero
-     mesh velocity). The window is sized from the linear-noise (LNA) mean and
-     variance along the deterministic path, +/- K standard deviations.
-     Left edge: absorbing (Dirichlet 0). Mass that leaves there is the part of
-     the transition that "escapes" (the true model blows up to -infinity in
-     finite time once below the unstable branch); the left edge is never put
-     above the LNA window and never below a point of no return x_esc (see
-     `x_escape`). Right edge: reflecting, as before (carries ~0 mass).
-
-  2. Initial condition. A Dirac delta cannot be represented on the grid, so
-     we regularize it with ONE Euler-Maruyama step of length eps:
-         p(x, t_{k-1} + eps) ~= N(x_{k-1} + b(x_{k-1}, t_{k-1}) eps, sigma^2 eps),
-     with eps chosen so that this Gaussian is resolved by ~`init_cells`
-     cells (and capped at `eps_frac_max` * Delta t). Local error O(eps^2) in
-     the mean, O(eps^2) in the variance.
-
-  3. Batching. All n transitions are advanced together. Each has its own
-     tridiagonal operator; stacked, they form ONE block-diagonal tridiagonal
-     matrix (the coupling entries between blocks are exactly zero), so a
-     single `solve_banded` call per time step solves all of them. Each block
-     uses its own time t_k(j) and its own step dt_k, so irregular sampling is
-     fine.
-
-Output: the transition densities p_theta(. | x_{k-1}) on each block's grid,
-plus helpers for
-    - p_theta(x_k | x_{k-1})       (the true-model likelihood, see note in
-                                    the accompanying tex file), and
-    - D_B(p_theta(.|x_{k-1}), q(.|x_{k-1}))  for any approximate q.
+The first call compiles (a few seconds); cache=True keeps the compiled code
+on disk for later sessions.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Callable, Optional
 
 import numpy as np
-from scipy.linalg import solve_banded
+from numba import njit, prange
+
 from constants import *
 
 
 # --------------------------------------------------------------------------
-# Model parameters  (same as fp_tipping.Params minus the FPT-specific fields)
+# Model parameters (unchanged)
 # --------------------------------------------------------------------------
 
 @dataclass
@@ -75,64 +60,30 @@ class Params:
 
     @property
     def t_c(self) -> float:
-        """Bifurcation time: lambda(t_c) = 0, the two fixed points merge."""
         return self.t0 + self.tau_r
 
 
-def lam(t: np.ndarray, p: Params) -> np.ndarray:
+def lam(t, p: Params):
     t = np.asarray(t, dtype=float)
     return np.where(t < p.t0, p.lambda0, p.lambda0 * (1.0 - (t - p.t0) / p.tau_r))
 
 
-def drift(x: np.ndarray, t, p: Params) -> np.ndarray:
-    """b(x,t) = -(A (x-m)^2 + lambda(t))."""
+def drift(x, t, p: Params):
     return -(p.A * (x - p.m) ** 2 + lam(t, p))
 
 
-def drift_x(x: np.ndarray, t, p: Params) -> np.ndarray:
-    """d b / d x = -2 A (x - m)."""
+def drift_x(x, t, p: Params):
     return -2.0 * p.A * (x - p.m)
 
 
 def x_escape(p: Params, c: float = 5.0) -> float:
-    """Point of no return used as a hard lower limit for the windows.
-
-    Below the unstable branch ell(t) = m - sqrt(-lambda/A) the drift is
-    ~ -A (x-m)^2. A particle at distance d below the widest unstable branch
-    (lambda = lambda0) faces a potential barrier ~ A d^3 / 3 against noise
-    sigma^2/2, so for d = c (sigma^2/A)^{1/3} the return probability is
-    ~exp(-2 c^3 / 3), i.e. ~1e-36 for c = 5. Absorbing there is exact to any
-    practical precision.
-    """
+    """Point of no return used as a hard lower limit for the windows
+    (see the numpy version for the derivation)."""
     if p.x_esc is not None:
         return float(p.x_esc)
     ell_widest = p.m - np.sqrt(max(-p.lambda0, 0.0) / p.A)
     return float(ell_widest - c * (p.sigma ** 2 / p.A) ** (1.0 / 3.0))
-# TODO: changer la définition de ell_widest. 
-
-
-# --------------------------------------------------------------------------
-# Scharfetter-Gummel / Chang-Cooper machinery  (unchanged, now vectorized
-# over a leading "transition" axis)
-# --------------------------------------------------------------------------
-
-def _bernoulli(w: np.ndarray) -> np.ndarray:
-    """B(w) = w / (exp(w) - 1), evaluated in a numerically stable way."""
-    w = np.asarray(w, dtype=float)
-    out = np.empty_like(w)
-
-    small = np.abs(w) < 1e-8
-    out[small] = 1.0 - 0.5 * w[small] + (w[small] ** 2) / 12.0
-
-    big_pos = w > 700
-    out[big_pos] = w[big_pos] * np.exp(-w[big_pos])
-
-    big_neg = w < -700
-    out[big_neg] = -w[big_neg]
-
-    reg = ~(small | big_pos | big_neg)
-    out[reg] = w[reg] / np.expm1(w[reg])
-    return out
+# TODO: changer la définition de ell_widest.
 
 
 @dataclass
@@ -140,7 +91,7 @@ class Grid:
     N: int
     dy: float
     y_centers: np.ndarray
-    y_faces: np.ndarray  # length N+1, y_faces[0]=0, y_faces[N]=1
+    y_faces: np.ndarray
 
     @staticmethod
     def make(N: int) -> "Grid":
@@ -150,103 +101,296 @@ class Grid:
         return Grid(N=N, dy=dy, y_centers=yc, y_faces=yf)
 
 
-def _face_state(t: np.ndarray, p: Params, grid: Grid,
-                x_lo: np.ndarray, x_hi: np.ndarray):
-    """Face velocities / diffusivity for all blocks at their own times.
-
-    t, x_lo, x_hi have shape (n, 1). The window is fixed in time, so the
-    mesh velocity of the y-map is zero (was ell'(t)(1-y) in fp_tipping).
-    """
-    L = x_hi - x_lo                                   # (n,1)
-    D = 0.5 * p.sigma ** 2
-    Dloc = D / L ** 2                                 # (n,1)
-    x_f = x_lo + L * grid.y_faces                     # (n,N+1)
-    v_f = drift(x_f, t, p) / L                        # (n,N+1)
-    return L, Dloc, v_f
-
-
-def assemble_operator(t, p: Params, grid: Grid, x_lo, x_hi):
-    """Tridiagonal generator of dq/dt = L(t) q for each block (shape (n,N)),
-    q_t = -d_y[ v q - Dloc q_y ], q(0)=0 (absorbing), zero flux at y=1.
-
-    Returns (sub, diag, sup, left_flux_coeff) with the same meaning as in
-    fp_tipping.assemble_operator. sub[:,0] = sup[:,-1] = 0, so the stacked
-    block-diagonal matrix has no coupling between transitions.
-    """
-    N = grid.N
-    dy = grid.dy
-    L, Dloc, v_f = _face_state(t, p, grid, x_lo, x_hi)
-
-    h = np.full(N, dy)
-    h[0] = dy / 2.0  # left boundary face sits half a cell from the first center
-
-    v = v_f[:, :N]
-    w = v * h / Dloc
-    beta = -(Dloc / h) * _bernoulli(w)        # coefficient of q_k in J_k
-
-    alpha = np.zeros_like(v)                  # coefficient of q_{k-1} in J_k
-    w_int = v[:, 1:] * dy / Dloc
-    alpha[:, 1:] = (Dloc / dy) * _bernoulli(-w_int)
-
-    sub = np.zeros_like(v)
-    diag = np.zeros_like(v)
-    sup = np.zeros_like(v)
-
-    diag[:, :-1] = (beta[:, :-1] - alpha[:, 1:]) / dy
-    sup[:, :-1] = -beta[:, 1:] / dy
-    sub[:, 1:] = alpha[:, 1:] / dy
-    diag[:, -1] = beta[:, -1] / dy             # right flux is zero: reflecting
-
-    left_flux_coeff = beta[:, 0]               # J_{1/2} = beta0 * q0
-    return sub, diag, sup, left_flux_coeff
-
-
-def _apply(sub, diag, sup, q):
-    """(L q) for each block, no wrap-around."""
-    out = diag * q
-    out[:, 1:] += sub[:, 1:] * q[:, :-1]
-    out[:, :-1] += sup[:, :-1] * q[:, 1:]
-    return out
+def _model_args(p: Params):
+    """Scalars passed to the kernels, in a fixed order."""
+    return float(p.A), float(p.m), float(p.lambda0), float(p.t0), float(p.tau_r), float(p.sigma)
 
 
 # --------------------------------------------------------------------------
-# Window selection: linear-noise approximation along the deterministic path
+# Numba kernels: scalar helpers
 # --------------------------------------------------------------------------
 
-def _lna_path(x0, t0, t1, p: Params, n_sub: int, x_floor: float):
-    """RK4 for  xbar' = b(xbar,t),  V' = 2 b_x(xbar,t) V + sigma^2.
+@njit(cache=True)
+def _lam(t, lambda0, tr0, tau_r):
+    if t < tr0:
+        return lambda0
+    return lambda0 * (1.0 - (t - tr0) / tau_r)
 
-    Returns min/max of xbar over the path, max V, and (xbar, V) at t1.
-    xbar is clipped at x_floor (finite-time blow-up below the unstable branch).
-    """
-    s2 = p.sigma ** 2
-    h = (t1 - t0) / n_sub
 
-    def rhs(x, V, t):
-        return drift(x, t, p), 2.0 * drift_x(x, t, p) * V + s2
+@njit(cache=True)
+def _drift(x, t, A, m, lambda0, tr0, tau_r):
+    return -(A * (x - m) * (x - m) + _lam(t, lambda0, tr0, tau_r))
 
-    x = np.array(x0, dtype=float)
-    V = np.zeros_like(x)
-    t = np.array(t0, dtype=float)
-    xmin, xmax, Vmax = x.copy(), x.copy(), V.copy()
+
+@njit(cache=True)
+def _bernoulli_pair(w):
+    """(B(w), B(-w)), B(w) = w / (exp(w) - 1), from a single expm1."""
+    if abs(w) < 1e-8:
+        w2 = w * w / 12.0
+        return 1.0 - 0.5 * w + w2, 1.0 + 0.5 * w + w2
+    if w > 0.0:
+        em = math.expm1(-w)          # in (-1, 0)
+        b_neg = -w / em              # B(-w)
+        return b_neg * (1.0 + em), b_neg
+    ep = math.expm1(w)               # in (-1, 0)
+    b_pos = w / ep                   # B(w)
+    return b_pos, b_pos * (1.0 + ep)
+
+
+@njit(cache=True)
+def _nan_min(a, b):   # np.minimum semantics (NaN propagates)
+    if a != a or b != b:
+        return np.nan
+    return a if a < b else b
+
+
+@njit(cache=True)
+def _nan_max(a, b):   # np.maximum semantics (NaN propagates)
+    if a != a or b != b:
+        return np.nan
+    return a if a > b else b
+
+
+# --------------------------------------------------------------------------
+# Numba kernels: LNA windows
+# --------------------------------------------------------------------------
+
+@njit(cache=True)
+def _lna_one(x0, t0_, t1, A, m, lambda0, tr0, tau_r, s2, n_sub, x_floor):
+    """RK4 for xbar' = b(xbar,t), V' = 2 b_x(xbar,t) V + sigma^2, one transition."""
+    h = (t1 - t0_) / n_sub
+    x = x0
+    V = 0.0
+    t = t0_
+    xmin = x
+    xmax = x
+    Vmax = V
     for _ in range(n_sub):
-        k1x, k1V = rhs(x, V, t)
-        k2x, k2V = rhs(x + 0.5 * h * k1x, V + 0.5 * h * k1V, t + 0.5 * h)
-        k3x, k3V = rhs(x + 0.5 * h * k2x, V + 0.5 * h * k2V, t + 0.5 * h)
-        k4x, k4V = rhs(x + h * k3x, V + h * k3V, t + h)
+        k1x = _drift(x, t, A, m, lambda0, tr0, tau_r)
+        k1V = 2.0 * (-2.0 * A * (x - m)) * V + s2
+        x2 = x + 0.5 * h * k1x
+        V2 = V + 0.5 * h * k1V
+        k2x = _drift(x2, t + 0.5 * h, A, m, lambda0, tr0, tau_r)
+        k2V = 2.0 * (-2.0 * A * (x2 - m)) * V2 + s2
+        x3 = x + 0.5 * h * k2x
+        V3 = V + 0.5 * h * k2V
+        k3x = _drift(x3, t + 0.5 * h, A, m, lambda0, tr0, tau_r)
+        k3V = 2.0 * (-2.0 * A * (x3 - m)) * V3 + s2
+        x4 = x + h * k3x
+        V4 = V + h * k3V
+        k4x = _drift(x4, t + h, A, m, lambda0, tr0, tau_r)
+        k4V = 2.0 * (-2.0 * A * (x4 - m)) * V4 + s2
         x = x + h / 6.0 * (k1x + 2 * k2x + 2 * k3x + k4x)
         V = V + h / 6.0 * (k1V + 2 * k2V + 2 * k3V + k4V)
         t = t + h
-        x = np.maximum(x, x_floor)
-        V = np.clip(np.nan_to_num(V, nan=1e30, posinf=1e30), 0.0, 1e30)
-        xmin = np.minimum(xmin, x)
-        xmax = np.maximum(xmax, x)
-        Vmax = np.maximum(Vmax, V)
+        x = _nan_max(x, x_floor)
+        # np.clip(np.nan_to_num(V, nan=1e30, posinf=1e30), 0, 1e30)
+        if V != V or V > 1e30:
+            V = 1e30
+        elif V < 0.0:
+            V = 0.0
+        xmin = _nan_min(xmin, x)
+        xmax = _nan_max(xmax, x)
+        Vmax = V if V > Vmax else Vmax
     return xmin, xmax, Vmax, x, V
 
 
+@njit(cache=True, parallel=False)
+def _lna_path_par(x0, t0_, t1, A, m, lambda0, tr0, tau_r, s2, n_sub, x_floor):
+    n = x0.shape[0]
+    xmin = np.empty(n); xmax = np.empty(n); Vmax = np.empty(n)
+    xT = np.empty(n); VT = np.empty(n)
+    for k in prange(n):
+        xmin[k], xmax[k], Vmax[k], xT[k], VT[k] = _lna_one(
+            x0[k], t0_[k], t1[k], A, m, lambda0, tr0, tau_r, s2, n_sub, x_floor)
+    return xmin, xmax, Vmax, xT, VT
+
+
+@njit(cache=True)
+def _lna_path_seq(x0, t0_, t1, A, m, lambda0, tr0, tau_r, s2, n_sub, x_floor):
+    n = x0.shape[0]
+    xmin = np.empty(n); xmax = np.empty(n); Vmax = np.empty(n)
+    xT = np.empty(n); VT = np.empty(n)
+    for k in range(n):
+        xmin[k], xmax[k], Vmax[k], xT[k], VT[k] = _lna_one(
+            x0[k], t0_[k], t1[k], A, m, lambda0, tr0, tau_r, s2, n_sub, x_floor)
+    return xmin, xmax, Vmax, xT, VT
+
+
+def _lna_path(x0, t0_, t1, p: Params, n_sub: int, x_floor: float, parallel: bool = True):
+    """Same outputs as the numpy _lna_path: (xmin, xmax, Vmax, x(t1), V(t1))."""
+    x0 = np.ascontiguousarray(np.atleast_1d(x0), dtype=float)
+    t0_ = np.ascontiguousarray(np.broadcast_to(np.asarray(t0_, float), x0.shape))
+    t1 = np.ascontiguousarray(np.broadcast_to(np.asarray(t1, float), x0.shape))
+    A, m, lambda0, tr0, tau_r, sigma = _model_args(p)
+    kern = _lna_path_par if parallel else _lna_path_seq
+    return kern(x0, t0_, t1, A, m, lambda0, tr0, tau_r, sigma * sigma,
+                int(n_sub), float(x_floor))
+
+
 # --------------------------------------------------------------------------
-# Solver
+# Numba kernels: Fokker-Planck solve for one transition
+# --------------------------------------------------------------------------
+
+@njit(cache=True)
+def _assemble(t, A, m, lambda0, tr0, tau_r, Dloc, x_lo, Lw, dy,
+              sub, diag, sup, beta, alpha):
+    """Generator L(t) on the y-grid of one window, filled in place.
+    q_t = -d_y[v q - Dloc q_y], q(0)=0, zero flux at y=1.
+    Returns left_flux_coeff (J_left = left_flux_coeff * q[0])."""
+    N = diag.shape[0]
+    lam_t = _lam(t, lambda0, tr0, tau_r)
+    for k in range(N):
+        x = x_lo + Lw * (k * dy)                     # face k
+        v = -(A * (x - m) * (x - m) + lam_t) / Lw    # velocity in y
+        h = 0.5 * dy if k == 0 else dy
+        w = v * h / Dloc
+        b_pos, b_neg = _bernoulli_pair(w)
+        beta[k] = -(Dloc / h) * b_pos
+        alpha[k] = 0.0 if k == 0 else (Dloc / dy) * b_neg
+
+    sub[0] = 0.0
+    for i in range(N - 1):
+        diag[i] = (beta[i] - alpha[i + 1]) / dy
+        sup[i] = -beta[i + 1] / dy
+        sub[i + 1] = alpha[i + 1] / dy
+    diag[N - 1] = beta[N - 1] / dy
+    sup[N - 1] = 0.0
+    return beta[0]
+
+
+@njit(cache=True)
+def _thomas_implicit(sub, diag, sup, c, rhs, out, cp, dp):
+    """Solve (I - c L) out = rhs, L tridiagonal. No pivoting needed: the
+    matrix is an M-matrix, column diagonally dominant."""
+    N = diag.shape[0]
+    b0 = 1.0 - c * diag[0]
+    cp[0] = (-c * sup[0]) / b0
+    dp[0] = rhs[0] / b0
+    for i in range(1, N):
+        a_i = -c * sub[i]
+        denom = (1.0 - c * diag[i]) - a_i * cp[i - 1]
+        cp[i] = (-c * sup[i]) / denom if i < N - 1 else 0.0
+        dp[i] = (rhs[i] - a_i * dp[i - 1]) / denom
+    out[N - 1] = dp[N - 1]
+    for i in range(N - 2, -1, -1):
+        out[i] = dp[i] - cp[i] * out[i + 1]
+
+
+@njit(cache=True)
+def _theta_step(q, q_new, rhs, cp, dp,
+                sub_o, diag_o, sup_o, left_o,
+                sub_n, diag_n, sup_n, left_n, dt_eff, th):
+    """(I - th dt L_new) q_new = (I + (1-th) dt L_old) q. Returns J_left."""
+    N = q.shape[0]
+    if th < 1.0:
+        cexp = (1.0 - th) * dt_eff
+        for i in range(N):
+            acc = diag_o[i] * q[i]
+            if i > 0:
+                acc += sub_o[i] * q[i - 1]
+            if i < N - 1:
+                acc += sup_o[i] * q[i + 1]
+            rhs[i] = q[i] + cexp * acc
+    else:
+        for i in range(N):
+            rhs[i] = q[i]
+    _thomas_implicit(sub_n, diag_n, sup_n, th * dt_eff, rhs, q_new, cp, dp)
+    for i in range(N):
+        if q_new[i] < 0.0:
+            q_new[i] = 0.0
+    return th * left_n * q_new[0] + (1.0 - th) * left_o * q[0]
+
+
+@njit(cache=True)
+def _solve_one(x_prev, t_prev, t_next, x_lo, x_hi, eps,
+               A, m, lambda0, tr0, tau_r, sigma,
+               n_steps, theta, R, q_out):
+    """Advance one transition from the regularized delta to t_next.
+    Writes q (density in y, mass 1 - escaped) into q_out; returns escaped."""
+    N = q_out.shape[0]
+    dy = 1.0 / N
+    Lw = x_hi - x_lo
+    Dloc = 0.5 * sigma * sigma / (Lw * Lw)
+
+    # regularized delta: one Euler-Maruyama step of length eps
+    mu0 = x_prev + _drift(x_prev, t_prev, A, m, lambda0, tr0, tau_r) * eps
+    s0 = sigma * math.sqrt(eps)
+    q = np.empty(N)
+    tot = 0.0
+    for i in range(N):
+        z = (x_lo + Lw * ((i + 0.5) * dy) - mu0) / s0
+        q[i] = math.exp(-0.5 * z * z)
+        tot += q[i]
+    tot *= dy
+    for i in range(N):
+        q[i] /= tot
+
+    q_new = np.empty(N); rhs = np.empty(N); cp = np.empty(N); dp = np.empty(N)
+    beta = np.empty(N); alpha = np.empty(N)
+    sub_o = np.empty(N); diag_o = np.empty(N); sup_o = np.empty(N)
+    sub_n = np.empty(N); diag_n = np.empty(N); sup_n = np.empty(N)
+
+    tl = t_prev + eps
+    dt_blk = (t_next - tl) / n_steps
+    left_o = _assemble(tl, A, m, lambda0, tr0, tau_r, Dloc, x_lo, Lw, dy,
+                       sub_o, diag_o, sup_o, beta, alpha)
+    escaped = 0.0
+
+    n_total = 2 * R + max(n_steps - R, 0)
+    for s in range(n_total):
+        if s < 2 * R:            # Rannacher start-up: half steps of backward Euler
+            frac = 0.5
+            th = 1.0
+        else:
+            frac = 1.0
+            th = theta
+        dt_eff = frac * dt_blk
+        t_new = tl + dt_eff
+        if t_new < tr0:
+            # before the ramp lambda(t) = lambda0, so L(t_new) == L(t_old)
+            # exactly: reuse it instead of re-assembling
+            J_left = _theta_step(q, q_new, rhs, cp, dp,
+                                 sub_o, diag_o, sup_o, left_o,
+                                 sub_o, diag_o, sup_o, left_o, dt_eff, th)
+        else:
+            left_n = _assemble(t_new, A, m, lambda0, tr0, tau_r, Dloc, x_lo, Lw, dy,
+                               sub_n, diag_n, sup_n, beta, alpha)
+            J_left = _theta_step(q, q_new, rhs, cp, dp,
+                                 sub_o, diag_o, sup_o, left_o,
+                                 sub_n, diag_n, sup_n, left_n, dt_eff, th)
+            sub_o, sub_n = sub_n, sub_o
+            diag_o, diag_n = diag_n, diag_o
+            sup_o, sup_n = sup_n, sup_o
+            left_o = left_n
+        escaped += -J_left * dt_eff
+
+        q, q_new = q_new, q
+        tl = t_new
+
+    for i in range(N):
+        q_out[i] = q[i]
+    return escaped
+
+
+@njit(cache=True, parallel=False)
+def _solve_all_par(x_prev, t_prev, t_next, x_lo, x_hi, eps,
+                   A, m, lambda0, tr0, tau_r, sigma, n_steps, theta, R, q_out, escaped):
+    for k in prange(x_prev.shape[0]):
+        escaped[k] = _solve_one(x_prev[k], t_prev[k], t_next[k], x_lo[k], x_hi[k], eps[k],
+                                A, m, lambda0, tr0, tau_r, sigma, n_steps, theta, R, q_out[k])
+
+
+@njit(cache=True)
+def _solve_all_seq(x_prev, t_prev, t_next, x_lo, x_hi, eps,
+                   A, m, lambda0, tr0, tau_r, sigma, n_steps, theta, R, q_out, escaped):
+    for k in range(x_prev.shape[0]):
+        escaped[k] = _solve_one(x_prev[k], t_prev[k], t_next[k], x_lo[k], x_hi[k], eps[k],
+                                A, m, lambda0, tr0, tau_r, sigma, n_steps, theta, R, q_out[k])
+
+
+# --------------------------------------------------------------------------
+# Solution object (unchanged)
 # --------------------------------------------------------------------------
 
 @dataclass
@@ -259,7 +403,7 @@ class TransitionSolution:
     mass: np.ndarray       # (n,)  int p dx  (= 1 - escaped, up to roundoff)
     escaped: np.ndarray    # (n,)  mass absorbed at x_lo during the transition
     eps: np.ndarray        # (n,)  length of the regularizing Euler-Maruyama step
-    init_cells: np.ndarray # (n,)  cells per std of the regularized delta (resolution check)
+    init_cells: np.ndarray # (n,)  cells per std of the regularized delta
     x_prev: np.ndarray
     t_prev: np.ndarray
     t_next: np.ndarray
@@ -279,26 +423,10 @@ class TransitionSolution:
         val = (1 - w) * self.pdf_grid[rows, i] + w * self.pdf_grid[rows, i + 1]
         return np.where(inside, np.maximum(val, 0.0), 0.0)
 
-    """def loglik(self, x_next: np.ndarray, floor: float = 1e-300) -> float:
-        #sum_k log p_theta(x_k | x_{k-1}): the true-model log-likelihood.
-        return float(np.sum(np.log(np.maximum(self.pdf(x_next), floor))))"""
-
     def bhattacharyya(self, q_pdf: Callable[[np.ndarray], np.ndarray],
                       q_escaped: Optional[np.ndarray] = None) -> np.ndarray:
-        """D_B(p_theta(.|x_{k-1}), q(.|x_{k-1})) for every transition.
-
-        q_pdf(x) must accept the (n, N) array self.x and return q(x | x_{k-1})
-        row by row (row k conditioned on x_prev[k], over [t_prev[k], t_next[k]]).
-
-        The true transition is DEFECTIVE: mass `escaped` has gone past the point
-        of no return. It is treated as an atom on a cemetery state, so that
-            BC = int sqrt(p q) dx + sqrt(p_esc * q_esc)
-        and D_B(p, p) = 0 exactly (without the atom, D_B(p,p) = -log(1-p_esc)).
-        q_escaped: the approximate model's mass beyond the point of no return.
-        Default: q's mass NOT on the window, 1 - int_window q dx (the right tail
-        beyond x_hi is ~0 by construction of the window, so this is essentially
-        q's left tail).
-        """
+        """D_B(p_theta(.|x_{k-1}), q(.|x_{k-1})) for every transition, with the
+        escaped mass treated as an atom on a cemetery state (see numpy version)."""
         q = np.maximum(np.asarray(q_pdf(self.x), dtype=float), 0.0)
         if q_escaped is None:
             q_escaped = np.clip(1.0 - np.sum(q, axis=1) * self.dx, 0.0, 1.0)
@@ -308,25 +436,23 @@ class TransitionSolution:
         return np.maximum(-np.log(np.clip(bc, 1e-300, 1.0)), 0.0)
 
 
+# --------------------------------------------------------------------------
+# Solver
+# --------------------------------------------------------------------------
+
 def transition_densities(p: Params, x_prev, t_prev, t_next,
                          N: int = 200, n_steps: int = 100, K: float = 8.0,
                          theta: float = 0.5, rannacher_steps: int = 4,
                          init_cells: float = 4.0, eps_frac_max: float = 0.05,
+                         parallel: bool = True,
                          ) -> TransitionSolution:
     """Solve the Fokker-Planck equation for all transitions x_prev[k] at
-    t_prev[k]  ->  t_next[k] at once.
+    t_prev[k]  ->  t_next[k]. Same arguments as the numpy version, plus
 
-    N               cells per transition window.
-    n_steps         time steps per transition (each block uses its own dt).
-    K               window half-width in LNA standard deviations.
-    theta           1.0 backward Euler, 0.5 Crank-Nicolson (default).
-    rannacher_steps with theta<1, the first steps are done in backward Euler
-                    (half-size, Rannacher start-up) to damp the CN
-                    oscillations from the sharp initial Gaussian.
-    init_cells      the regularized delta has std = init_cells * dx.
-    eps_frac_max    cap eps <= eps_frac_max * (t_next - t_prev).
+    parallel   spread the transitions over CPU cores (numba prange). Set to
+               False when you already run several of these calls in parallel.
     """
-    x_prev = np.atleast_1d(np.asarray(x_prev, dtype=float))
+    x_prev = np.ascontiguousarray(np.atleast_1d(np.asarray(x_prev, dtype=float)))
     t_prev = np.broadcast_to(np.asarray(t_prev, dtype=float), x_prev.shape).copy()
     t_next = np.broadcast_to(np.asarray(t_next, dtype=float), x_prev.shape).copy()
     if not (np.all(np.isfinite(x_prev)) and np.all(np.isfinite(t_prev)) and np.all(np.isfinite(t_next))):
@@ -339,65 +465,28 @@ def transition_densities(p: Params, x_prev, t_prev, t_next,
 
     # ---- windows ---------------------------------------------------------
     x_floor = min(x_escape(p), float(np.min(x_prev)) - 1.0)
-    xmin, xmax, Vmax, _, _ = _lna_path(x_prev, t_prev, t_next, p, n_sub=64, x_floor=x_floor)
+    xmin, xmax, Vmax, _, _ = _lna_path(x_prev, t_prev, t_next, p, n_sub=64,
+                                       x_floor=x_floor, parallel=parallel)
     sd = np.sqrt(np.maximum(Vmax, 1e-4 * p.sigma ** 2 * Dt))
     x_lo = np.maximum(xmin - K * sd, x_floor)
     x_hi = xmax + K * sd
     Lw = x_hi - x_lo
     dx = Lw * grid.dy
 
-    # ---- regularized delta: one Euler-Maruyama step of length eps ---------
+    # ---- regularized delta: length of the Euler-Maruyama step ------------
     eps = np.minimum((init_cells * dx / p.sigma) ** 2, eps_frac_max * Dt)
-    mu0 = x_prev + drift(x_prev, t_prev, p) * eps
     s0 = p.sigma * np.sqrt(eps)
+
+    # ---- time stepping (compiled, one transition per iteration) ----------
+    R = int(rannacher_steps) if theta < 1.0 else 0
+    q = np.empty((n, N))
+    escaped = np.empty(n)
+    A, m, lambda0, tr0, tau_r, sigma = _model_args(p)
+    kern = _solve_all_par if parallel else _solve_all_seq
+    kern(x_prev, t_prev, t_next, x_lo, x_hi, eps,
+         A, m, lambda0, tr0, tau_r, sigma, int(n_steps), float(theta), R, q, escaped)
+
     xc = x_lo[:, None] + Lw[:, None] * grid.y_centers[None, :]
-    q = np.exp(-0.5 * ((xc - mu0[:, None]) / s0[:, None]) ** 2)
-    q /= np.sum(q, axis=1, keepdims=True) * grid.dy   # q = p * L, mass 1 in y
-
-    # ---- time stepping ----------------------------------------------------
-    t_start = t_prev + eps
-    dt_blk = (t_next - t_start) / n_steps
-
-    # (sub-step schedule: Rannacher start = 2*R half steps of BE, then theta)
-    schedule = []
-    R = rannacher_steps if theta < 1.0 else 0
-    for _ in range(R):
-        schedule += [(0.5, 1.0), (0.5, 1.0)]
-    schedule += [(1.0, theta)] * (n_steps - R)
-
-    tl = t_start[:, None]
-    xl = x_lo[:, None]
-    xh = x_hi[:, None]
-    M = n * N
-    escaped = np.zeros(n)
-    ops_old = assemble_operator(tl, p, grid, xl, xh)
-
-    for frac, th in schedule:
-        dt_eff = (frac * dt_blk)[:, None]         # (n,1)
-        t_new = tl + dt_eff
-        sub_n, diag_n, sup_n, left_n = assemble_operator(t_new, p, grid, xl, xh)
-        sub_o, diag_o, sup_o, left_o = ops_old
-
-        # (I - th*dt*L_new) q_new = (I + (1-th)*dt*L_old) q_old
-        ab = np.zeros((3, M))
-        ab[0, 1:] = (-th * dt_eff * sup_n).ravel()[:-1]
-        ab[1, :] = (1.0 - th * dt_eff * diag_n).ravel()
-        ab[2, :-1] = (-th * dt_eff * sub_n).ravel()[1:]
-
-        rhs = q.copy()
-        if th < 1.0:
-            rhs += (1 - th) * dt_eff * _apply(sub_o, diag_o, sup_o, q)
-
-        q_new = solve_banded((1, 1), ab, rhs.ravel()).reshape(n, N)
-        q_new = np.maximum(q_new, 0.0)
-
-        J_left = th * left_n * q_new[:, 0] + (1 - th) * left_o * q[:, 0]
-        escaped += -J_left * dt_eff[:, 0]
-
-        q = q_new
-        tl = t_new
-        ops_old = (sub_n, diag_n, sup_n, left_n)
-
     pdf_grid = q / Lw[:, None]
     mass = np.sum(q, axis=1) * grid.dy
     return TransitionSolution(x=xc, pdf_grid=pdf_grid, dx=dx, x_lo=x_lo, x_hi=x_hi,
@@ -407,7 +496,7 @@ def transition_densities(p: Params, x_prev, t_prev, t_next,
 
 
 # --------------------------------------------------------------------------
-# theta = (alpha, mu, sigma2, tau, a)  ->  Params   (same map as fp_tipping)
+# theta = (alpha, mu, sigma2, tau, a)  ->  Params   (unchanged)
 # --------------------------------------------------------------------------
 
 def theta_to_fp_params(theta, t0: float) -> Params:
@@ -426,19 +515,16 @@ def transition_densities_theta(theta, x_obs, t_obs, t0: float, **kw) -> Transiti
 
 
 # --------------------------------------------------------------------------
-# Example q: linear-noise (LNA) Gaussian. Only for testing -- plug your own
-# linearized / Strang transition density in its place.
+# Example q: linear-noise (LNA) Gaussian (testing only)
 # --------------------------------------------------------------------------
 
-def lna_gaussian_pdf(p: Params, x_prev, t_prev, t_next, n_sub: int = 200):
+def lna_gaussian_pdf(p: Params, x_prev, t_prev, t_next, n_sub: int = 200,
+                     parallel: bool = True):
     x_prev = np.atleast_1d(np.asarray(x_prev, dtype=float))
     x_floor = min(x_escape(p), float(np.min(x_prev)) - 1.0)
-    _, _, _, xT, VT = _lna_path(x_prev, np.asarray(t_prev, float),
-                                np.asarray(t_next, float), p, n_sub, x_floor)
+    _, _, _, xT, VT = _lna_path(x_prev, t_prev, t_next, p, n_sub, x_floor, parallel=parallel)
 
     def q(x):
         s2 = VT[:, None]
         return np.exp(-0.5 * (x - xT[:, None]) ** 2 / s2) / np.sqrt(2 * np.pi * s2)
     return q
-
-#print(lna_gaussian_pdf(p: Params, x_prev, t_prev, t_next, n_sub: int = 200))

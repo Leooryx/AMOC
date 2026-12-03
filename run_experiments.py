@@ -56,7 +56,7 @@ from example import joint_flattened, joint_true
 EXPERIMENTS = {
     "Baseline": joint,
     "Widened": joint_flattened,
-    #"FP_transition": joint_true,
+    "FP_transition": joint_true,
 }
 
 
@@ -139,18 +139,15 @@ def necessity_tipping_before(T, values, max_loglik_global, exp_name):
     # new
     likelihood = EXPERIMENTS[exp_name]
     def log_objective(theta):
-        surv = survival_fp(theta, T, t0)
-        if surv <= 0.0:
-            return np.inf
         log_post = -likelihood(theta) - max_loglik_global
-        return -(log_post + np.log(surv))
+        return -(log_post + log_survival_fp(theta, T, t0))
 
     res = minimize(log_objective, x0=values, method="Nelder-Mead", bounds=b(params))
     max_poss_contrary = float(np.exp(-res.fun))
     nec = 1.0 - max_poss_contrary
 
     # ==== diagnostic =====
-    diag_path = os.path.join(exp_name, f"{exp_name}_nec_diag.txt")
+    """diag_path = os.path.join(exp_name, f"{exp_name}_nec_diag.txt")
     post_x0 = _posterior(values, max_loglik_global, exp_name)
     proba_x0 = proba_tip_before_fp(values, T, t0)
     surv_x0 = 1.0 - proba_x0
@@ -158,7 +155,8 @@ def necessity_tipping_before(T, values, max_loglik_global, exp_name):
     proba_res = proba_tip_before_fp(res.x, T, t0)
     surv_res = 1.0 - proba_res
     with open(diag_path, "a") as f:
-        f.write(f"T={T:.6f}\tnec={nec:.8e}\tmax_poss_contrary={max_poss_contrary:.8e}\tpost_x0={post_x0:.8e}\tproba_x0={proba_x0:.8e}\tsurv_x0={surv_x0:.8e}\tpost_res={post_res:.8e}\tproba_res={proba_res:.8e}\tsurv_res={surv_res:.8e}\tnit={res.nit}\tnfev={res.nfev}\tsuccess={res.success}\ttheta_res={[round(float(v), 6) for v in res.x]}\tmsg={res.message!r}\n")
+        f.write(f"T={T:.6f}\tnec={nec:.8e}\tmax_poss_contrary={max_poss_contrary:.8e}\tpost_x0={post_x0:.8e}\tproba_x0={proba_x0:.8e}\tsurv_x0={surv_x0:.8e}\tpost_res={post_res:.8e}\tproba_res={proba_res:.8e}\tsurv_res={surv_res:.8e}\tnit={res.nit}\tnfev={res.nfev}\tsuccess={res.success}\ttheta_res={[round(float(v), 6) for v in res.x]}\tmsg={res.message!r}\n")"""
+
     # ==== diagnostic =====
 
     return {"necessity": nec, "best_theta_5d": res.x}
@@ -238,7 +236,7 @@ def experiment_paths(exp_name):
         "fig_marg": p("marg.png"),
         "fig_poss": p("possTip.png"),
         "fig_evol": p("evol_params.png"),
-        "nec_diag": p("nec_diag.txt")   # === diagnostic ====
+        #"nec_diag": p("nec_diag.txt")   # === diagnostic ====
     }
 
 
@@ -471,7 +469,7 @@ def compute_poss_nec(exp_name, path, T_values, values, max_loglik_global, profil
 
         with ProcessPoolExecutor(max_workers=max_workers) as ex:
             futures = []
-            for i in pending:
+            for i in reversed(pending):
                 T = T_values[i]
                 futures.append(ex.submit(_possibility_worker, (i, T, values, max_loglik_global, exp_name)))
                 futures.append(ex.submit(_necessity_worker, (i, T, values, max_loglik_global, exp_name)))
@@ -582,7 +580,7 @@ def run_experiment(exp_name):
     #T_values = np.linspace(time_for_predict[0], time_for_predict[-1], num=N_T_POINTS)
     T_values = np.linspace(2020, end_time, num=N_T_POINTS) # CAREFUL MODIF HERE FOR TEST
     
-    _atomic_write(paths["nec_diag"], "") # === diagnostic ===
+    #_atomic_write(paths["nec_diag"], "") # === diagnostic ===
     
     poss_values, nec_values, opt, opt_nec = compute_poss_nec(
         exp_name, paths["poss_nec"], T_values, values, max_loglik_global, profiles, grids
