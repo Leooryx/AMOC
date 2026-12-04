@@ -106,3 +106,8 @@ def select_transitions(t_obs, n_stat=N_STAT, n_nonstat=N_NONSTAT):
 IDX = select_transitions(T_OBS)
 X_PREV, T_PREV, T_NEXT = X_OBS[IDX], T_OBS[IDX], T_OBS[IDX + 1]
 
+
+# for poss nec calculations
+N_T_POINTS = 50
+
+m_sim = 1000

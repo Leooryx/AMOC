@@ -56,8 +56,10 @@ from example import joint_flattened, joint_true
 
 EXPERIMENTS = {
     "Baseline": joint,
-    "Widened": joint_flattened,
+    #"Widened": joint_flattened,
     #"FP_transition": joint_true,
+    #"valid_chi": valid_chi,   # validified possibility, Wilks chi2 (likelihoods.py)
+    "valid_MC": valid_MC,     # validified possibility, Monte Carlo with m_sim samples
 }
 
 
@@ -66,7 +68,6 @@ EXPERIMENTS = {
 
 
 params = ["alpha", "mu", "sigma2", "tau", "a"]
-N_T_POINTS = 50
 
 
 # =============================================================================
@@ -672,6 +673,10 @@ def plot_evol_params(exp_name, T_values, opt, opt_nec, profiles, grids, t_c, pat
 def run_experiment(exp_name):
     likelihood = EXPERIMENTS[exp_name]
     paths = experiment_paths(exp_name)
+
+    # 0) Validified experiments: raw MLE and seeded MLE file
+    if exp_name in VALIDIFIED_EXPERIMENTS:
+        prepare_validified(exp_name, paths["mle"])
 
     # 1) MLE
     max_loglik_global, best_params, other_params = get_mle(exp_name, likelihood, paths["mle"])
