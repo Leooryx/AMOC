@@ -57,7 +57,7 @@ from example import joint_flattened, joint_true
 EXPERIMENTS = {
     "Baseline": joint,
     "Widened": joint_flattened,
-    #"FP_transition": joint_true,
+    "FP_transition": joint_true,
 }
 
 
@@ -181,13 +181,14 @@ def _necessity_worker(args):
 def _profile_point_worker(args):
     """One point of a marginal possibility function (same computation as `marg`):
     fix `target_param` = val and maximise over the 4 other parameters."""
-    exp_name, target_param, i, val, best_params, max_loglik_global = args
+    exp_name, target_param, i, val, best_params, max_loglik_global, x0 = args
     likelihood = EXPERIMENTS[exp_name]
  
     target_idx = params.index(target_param)
     other_params = [p for p in params if p != target_param]
     other_bounds = [bounds[p] for p in other_params]
-    other_inits = [best_params[p] for p in other_params]
+    # start from x0 (optimum of a neighbouring grid point) if given, else from the MLE
+    other_inits = x0 if x0 is not None else [best_params[p] for p in other_params]
  
     def obj(pars_free):
         full_pars = list(pars_free)
@@ -195,7 +196,7 @@ def _profile_point_worker(args):
         return likelihood(full_pars)
  
     res = minimize(obj, other_inits, method="Nelder-Mead", bounds=other_bounds)
-    return target_param, i, float(np.exp(-res.fun - max_loglik_global))
+    return target_param, i, float(np.exp(-res.fun - max_loglik_global)), [float(v) for v in res.x]
 
 # Detect cgroup quota (30 CPUs on Onyxia), fallback to affinity or CPU count
 def get_allocated_cpus():
@@ -350,6 +351,16 @@ def get_profiles(exp_name, max_loglik_global, best_params, path):
         side, d = _side_dist(p, i)
         return d == 0 or d < stop[(p, side)]
 
+    # known[p][i]: optimal values of the 4 other parameters at grid point i (starting points)
+    known = {p: {} for p in params}
+
+    def _x0(p, i):
+        """Optimum of the nearest computed point between i and the MLE (same side), else None (MLE)."""
+        side, d = _side_dist(p, i)
+        cands = [j for j in known[p]
+                 if _side_dist(p, j)[1] < d and (_side_dist(p, j)[1] == 0 or _side_dist(p, j)[0] == side)]
+        return known[p][max(cands, key=lambda j: _side_dist(p, j)[1])] if cands else None
+
     for p in params:  # resume: rebuild the cut-offs from the checkpoint
         for i in np.flatnonzero(done[p]):
             _update_stop(p, i, profiles[p][i])
@@ -376,15 +387,17 @@ def get_profiles(exp_name, max_loglik_global, best_params, path):
                         pbar.update(1)
                         continue
                     running.add(ex.submit(_profile_point_worker,
-                                          (exp_name, p, i, grids[p][i], best_params, max_loglik_global)))
+                                          (exp_name, p, i, grids[p][i], best_params, max_loglik_global,
+                                           _x0(p, i))))
 
             _submit_more()
             while running:
                 finished, _ = wait(running, return_when=FIRST_COMPLETED)
                 running.difference_update(finished)
                 for fut in finished:
-                    p, i, value = fut.result()
+                    p, i, value, x_opt = fut.result()
                     profiles[p][i] = value
+                    known[p][i] = x_opt
                     _update_stop(p, i, value)
                     f.write(f"{p}\t{grids[p][i]:.8e}\t{value:.8e}\n")
                     f.flush()
@@ -501,6 +514,15 @@ def compute_poss_nec(exp_name, path, T_values, values, max_loglik_global, profil
                 frozen[kind] = {kind: vals[j], "best_theta_5d": [theta[p][j] for p in params]}
                 stop[kind] = j
 
+    # optimal theta of every T already known, per kind: used as starting points
+    known = {"possibility": {j: [opt[p][j] for p in params] for j in range(start_idx)},
+             "necessity": {j: [opt_nec[p][j] for p in params] for j in range(start_idx)}}
+
+    def _x0(kind, i):
+        """Optimum of the nearest smaller T already computed (else the MLE)."""
+        js = [j for j in known[kind] if j < i]
+        return known[kind][max(js)] if js else values
+
     pending = list(range(start_idx, N_pts))
     if not pending:
         print(f"[{exp_name}] Possibility / necessity already complete.")
@@ -559,7 +581,7 @@ def compute_poss_nec(exp_name, path, T_values, values, max_loglik_global, profil
                 if i > stop[kind]:  # already known to be frozen at this T
                     continue
                 running.add(ex.submit(workers[kind],
-                                      (i, T_values[i], values, max_loglik_global, exp_name)))
+                                      (i, T_values[i], _x0(kind, i), max_loglik_global, exp_name)))
 
         next_to_write = _flush_ready(next_to_write)  # rows already frozen at resume
         _submit_more()
@@ -569,6 +591,7 @@ def compute_poss_nec(exp_name, path, T_values, values, max_loglik_global, profil
             for fut in done:
                 i, kind, payload = fut.result()
                 results[kind][i] = payload
+                known[kind][i] = [float(v) for v in payload["best_theta_5d"]]
                 if payload[kind] >= FREEZE_THRESHOLD:
                     stop[kind] = min(stop[kind], i)
             next_to_write = _flush_ready(next_to_write)

@@ -255,8 +255,7 @@ def plot_tipping_time_density(exp_name, M=1000, n_draw=50, seed=0, t_end=2500.0)
     ax.plot(t_grid, unstable, color="blue", lw=1.5, ls=":",
             label=r"Unstable state $m-\sqrt{|\lambda|/A}$")
     ax.axvline(t_c, color="red", ls=":", lw=1.5, label=f"$t_c$ (~ {t_c:.1f})")
-    ax.axvline(t_star_MLE, color="green", ls=":", lw=1.5,
-               label=f"$t^*_{{MLE}}$ (~ {t_star_MLE:.1f})")
+    #ax.axvline(t_star_MLE, color="green", ls=":", lw=1.5,label=f"$t^*_{{MLE}}$ (~ {t_star_MLE:.1f})")
     ax.set_ylim(-4, 1.5)
     ax.set_xlim(t0, t_hi)
     ax.set_xlabel("Year")
