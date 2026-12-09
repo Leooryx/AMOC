@@ -1,0 +1,12 @@
+{
+  "mode": "monte_carlo_per_theta_crn_vectorised",
+  "m_sim_bis": 100,
+  "mc_seed": 12345,
+  "max_attempts": 20,
+  "deviance_factor": 1.0,
+  "refit_options": {
+    "xatol": 0.001,
+    "fatol": 0.001
+  },
+  "outer_options": {}
+}

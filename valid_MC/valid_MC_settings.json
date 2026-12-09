@@ -2,6 +2,6 @@
   "mode": "monte_carlo_per_theta",
   "df": 5,
   "deviance_factor": 1.0,
-  "n_mc": 1000,
+  "n_mc": 500,
   "max_attempts": 20
 }

@@ -110,4 +110,4 @@ X_PREV, T_PREV, T_NEXT = X_OBS[IDX], T_OBS[IDX], T_OBS[IDX + 1]
 # for poss nec calculations
 N_T_POINTS = 50
 
-m_sim = 1000
+m_sim = 500 #1000

@@ -110,7 +110,7 @@ def possibility_tipping_before(T, values, max_loglik_global, exp_name):
     def objective(theta):
         return -possibility_theta_5d(theta, T, max_loglik_global, exp_name)
 
-    res = minimize(objective, x0=values, method="Nelder-Mead", bounds=b(params))
+    res = minimize(objective, x0=values, method="Nelder-Mead", bounds=b(params), options=dict(xatol=1e-3, fatol=1e-3))
 
     return {"possibility": -res.fun, "best_theta_5d": res.x, "optimizer": res}
 
@@ -132,7 +132,7 @@ def necessity_tipping_before(T, values, max_loglik_global, exp_name):
     """def objective(theta):
         return -possibility_contrary_theta_5d(theta, T, max_loglik_global, exp_name)
 
-    res = minimize(objective, x0=values, method="Nelder-Mead", bounds=b(params))
+    res = minimize(objective, x0=values, method="Nelder-Mead", bounds=b(params), options=dict(xatol=1e-3, fatol=1e-3))
 
     max_poss_contrary = -res.fun
     nec = 1.0 - max_poss_contrary"""
@@ -144,7 +144,7 @@ def necessity_tipping_before(T, values, max_loglik_global, exp_name):
         log_post = -likelihood(theta) - max_loglik_global
         return -(log_post + log_survival_fp(theta, T, t0))
 
-    res = minimize(log_objective, x0=values, method="Nelder-Mead", bounds=b(params))
+    res = minimize(log_objective, x0=values, method="Nelder-Mead", bounds=b(params), options=dict(xatol=1e-3, fatol=1e-3))
     max_poss_contrary = float(np.exp(-res.fun))
     nec = 1.0 - max_poss_contrary
 
@@ -196,7 +196,7 @@ def _profile_point_worker(args):
         full_pars.insert(target_idx, val)  # Re-insert fixed value at original index
         return likelihood(full_pars)
  
-    res = minimize(obj, other_inits, method="Nelder-Mead", bounds=other_bounds)
+    res = minimize(obj, other_inits, method="Nelder-Mead", bounds=other_bounds, options=dict(xatol=1e-3, fatol=1e-3))
     return target_param, i, float(np.exp(-res.fun - max_loglik_global)), [float(v) for v in res.x]
 
 # Detect cgroup quota (30 CPUs on Onyxia), fallback to affinity or CPU count
