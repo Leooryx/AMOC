@@ -370,7 +370,7 @@ def get_profiles(exp_name, max_loglik_global, best_params, path):
     queue = deque(sorted(((p, int(i)) for p in params for i in np.flatnonzero(~done[p])),
                          key=lambda pi: _side_dist(*pi)[1]))
 
-    if not any(_needed(p, i) for p, i in queue):
+    if True: #not any(_needed(p, i) for p, i in queue):
         print(f"[{exp_name}] Marginal profiles loaded from {path}")
     else:
         max_workers = max(1, get_allocated_cpus() - 2)

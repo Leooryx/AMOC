@@ -1,0 +1,1 @@
+# T	possibility	necessity	alpha	mu	sigma2	tau	a	nec_alpha	nec_mu	nec_sigma2	nec_tau	nec_a	marg_alpha	marg_mu	marg_sigma2	marg_tau	marg_a
