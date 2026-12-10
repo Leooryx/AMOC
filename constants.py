@@ -45,7 +45,7 @@ bounds = {
     'a':     (0.1, 2.0), #(0.1, 2.0) reduce !
 }
 
-grid_points = 50
+grid_points = 100
 
 intervals = {
     'alpha': np.linspace(*bounds['alpha'], grid_points),
@@ -110,4 +110,5 @@ X_PREV, T_PREV, T_NEXT = X_OBS[IDX], T_OBS[IDX], T_OBS[IDX + 1]
 # for poss nec calculations
 N_T_POINTS = 50
 
+# for validification
 m_sim = 500 #1000

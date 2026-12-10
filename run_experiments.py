@@ -35,6 +35,7 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import LinearSegmentedColormap
 from scipy.optimize import minimize
 from tqdm import tqdm
+from scipy.stats import norm
 
 # my code
 from constants import *
@@ -59,7 +60,7 @@ EXPERIMENTS = {
     #"Widened": joint_flattened,
     #"FP_transition": joint_true,
     #"valid_chi": valid_chi,   # validified possibility, Wilks chi2 (likelihoods.py)
-    "valid_MC": valid_MC,     # validified possibility, Monte Carlo with m_sim samples
+    #"valid_MC": valid_MC,     # validified possibility, Monte Carlo with m_sim samples
 }
 
 
@@ -370,7 +371,7 @@ def get_profiles(exp_name, max_loglik_global, best_params, path):
     queue = deque(sorted(((p, int(i)) for p in params for i in np.flatnonzero(~done[p])),
                          key=lambda pi: _side_dist(*pi)[1]))
 
-    if True: #not any(_needed(p, i) for p, i in queue):
+    if not any(_needed(p, i) for p, i in queue):
         print(f"[{exp_name}] Marginal profiles loaded from {path}")
     else:
         max_workers = max(1, get_allocated_cpus() - 2)
@@ -681,9 +682,21 @@ def run_experiment(exp_name):
     # 1) MLE
     max_loglik_global, best_params, other_params = get_mle(exp_name, likelihood, paths["mle"])
 
+    N_ENRICHED, Z_MAX = 50, 3.0
+    u = np.linspace(norm.cdf(-Z_MAX), norm.cdf(Z_MAX), N_ENRICHED)
+    z = norm.ppf(u) / Z_MAX                                  # in [-1, 1], exactly 0 in the middle
+    enriched_intervals = {}
+    for p in params:
+        lo, hi, m = float(np.min(intervals[p])), float(np.max(intervals[p])), float(best_params[p])
+        enriched_intervals[p] = np.where(z < 0, m + z * (m - lo), m + z * (hi - m))
+
     # 2) Marginal possibility profiles
-    profiles, grids = get_profiles(exp_name, max_loglik_global, best_params, paths["profiles"])    
-    plot_profiles(profiles, best_params, paths["fig_marg"], grids=grids)
+    profiles, grids = get_profiles(exp_name, max_loglik_global, best_params, paths["profiles"])
+    plot_profiles(profiles, best_params, paths["fig_marg"], grids=grids,
+                  matrix=(exp_name == "Baseline"),
+                  likelihood=likelihood, max_loglik_global=max_loglik_global,
+                  bounds_dict=bounds, n_workers=max(1, get_allocated_cpus() - 2),
+                  enriched_intervals=enriched_intervals, n_grid_2d=N_ENRICHED)
     print("Marginals computed")
 
     all_params = {**best_params, **other_params}
