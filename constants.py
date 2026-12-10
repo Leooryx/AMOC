@@ -45,7 +45,7 @@ bounds = {
     'a':     (0.1, 2.0), #(0.1, 2.0) reduce !
 }
 
-grid_points = 100
+grid_points = 50
 
 intervals = {
     'alpha': np.linspace(*bounds['alpha'], grid_points),

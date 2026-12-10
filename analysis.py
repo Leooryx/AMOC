@@ -317,7 +317,7 @@ def plot_compare_possTip(exp_names=("Baseline", "Widened"), linestyles=("-", ":"
         plt.axvline(t_c, color="red", linestyle=ls, alpha=0.7, label=f"{exp_name}: $t_c$ (~ {t_c:.1f})")
     plt.xlabel("Year")
     plt.ylabel("Credibility / Necessity")
-    plt.title("OMP of observing AMOC collapse before time t")
+    plt.title("OPM of observing AMOC collapse before time t")
     plt.grid(alpha=0.3)
     plt.legend(fontsize=8)
 

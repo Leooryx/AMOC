@@ -56,8 +56,8 @@ from likelihoods import *
 from example import joint_flattened, joint_true
 
 EXPERIMENTS = {
-    "Baseline": joint,
-    #"Widened": joint_flattened,
+    #"Baseline": joint,
+    "Widened": joint_flattened,
     #"FP_transition": joint_true,
     #"valid_chi": valid_chi,   # validified possibility, Wilks chi2 (likelihoods.py)
     #"valid_MC": valid_MC,     # validified possibility, Monte Carlo with m_sim samples
