@@ -76,7 +76,7 @@ def lambda_t_formula(t, lambda0, tau):
     return lambda0 * (1 - (t - t0 >= 0) * (t-t0) / tau)
 
 
-def MLE(function, params):    
+def MLE(function, params, init_params):    
     
     res = minimize(function, init_params, method='Nelder-Mead', bounds=b(params)) 
 

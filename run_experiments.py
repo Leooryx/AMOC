@@ -36,6 +36,7 @@ from matplotlib.colors import LinearSegmentedColormap
 from scipy.optimize import minimize
 from tqdm import tqdm
 from scipy.stats import norm
+import shutil
 
 # my code
 from constants import *
@@ -56,7 +57,7 @@ from likelihoods import *
 from example import joint_flattened, joint_true
 
 EXPERIMENTS = {
-    #"Baseline": joint,
+    "Baseline": joint,
     "Widened": joint_flattened,
     #"FP_transition": joint_true,
     #"valid_chi": valid_chi,   # validified possibility, Wilks chi2 (likelihoods.py)
@@ -260,7 +261,7 @@ def marginal_at(profiles, grids, p_name, value):
 # 1) MLE
 # -----------------------------------------------------------------------------
 
-def get_mle(exp_name, likelihood, path):
+def get_mle(exp_name, likelihood, path, init_params):
     if os.path.exists(path):
         with open(path) as f:
             d = json.load(f)
@@ -268,7 +269,7 @@ def get_mle(exp_name, likelihood, path):
         return d["max_loglik_global"], d["best_params"], d["other_params"]
 
     print(f"[{exp_name}] Running MLE...")
-    max_loglik_global, best_params, other_params = MLE(likelihood, params)
+    max_loglik_global, best_params, other_params = MLE(likelihood, params, init_params)
     d = {
         "max_loglik_global": float(max_loglik_global),
         "best_params": {k: float(v) for k, v in best_params.items()},
@@ -321,7 +322,7 @@ def load_profiles(path, grids, profiles, done):
  
  
 PROFILE_THRESHOLD = 0.01
-
+NO_CUTOFF_PARAMS = {"a"} # TEST
 
 def get_profiles(exp_name, max_loglik_global, best_params, path):
     """Marginal possibility profiles, computed outward from the MLE.
@@ -345,6 +346,8 @@ def get_profiles(exp_name, max_loglik_global, best_params, path):
         return (1 if d > 0 else -1), abs(d)
 
     def _update_stop(p, i, value):
+        if p in NO_CUTOFF_PARAMS: # TEST
+            return
         side, d = _side_dist(p, i)
         if d > 0 and value < PROFILE_THRESHOLD:
             stop[(p, side)] = min(stop[(p, side)], d)
@@ -679,8 +682,13 @@ def run_experiment(exp_name):
     if exp_name in VALIDIFIED_EXPERIMENTS:
         prepare_validified(exp_name, paths["mle"])
 
-    # 1) MLE
-    max_loglik_global, best_params, other_params = get_mle(exp_name, likelihood, paths["mle"])
+    # 1) MLE 
+    init_params = [2.9787859333646143, 0.23453568965076632, 0.2791937786523765, 137.21292881382715, 0.8904140981432349] 
+    # by default, init_params correspond to Baseline no pen MLE for faster computations
+    if exp_name == 'Widened': 
+        init_params =  [2.859509277149386, 0.2434598178043808, 0.27764988790213463, 162.82899555792628, 0.6722934720753514]
+        # corresponds to Widened pen MLE
+    max_loglik_global, best_params, other_params = get_mle(exp_name, likelihood, paths["mle"], init_params)
 
     N_ENRICHED, Z_MAX = 50, 3.0
     u = np.linspace(norm.cdf(-Z_MAX), norm.cdf(Z_MAX), N_ENRICHED)
@@ -692,8 +700,9 @@ def run_experiment(exp_name):
 
     # 2) Marginal possibility profiles
     profiles, grids = get_profiles(exp_name, max_loglik_global, best_params, paths["profiles"])
+    print_matrix = False #(exp_name == "Baseline")
     plot_profiles(profiles, best_params, paths["fig_marg"], grids=grids,
-                  matrix=(exp_name == "Baseline"),
+                  matrix=print_matrix,
                   likelihood=likelihood, max_loglik_global=max_loglik_global,
                   bounds_dict=bounds, n_workers=max(1, get_allocated_cpus() - 2),
                   enriched_intervals=enriched_intervals, n_grid_2d=N_ENRICHED)

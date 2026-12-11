@@ -42,25 +42,18 @@ bounds = {
     'mu':    (0.0, 1.0),
     'sigma2': (0.01, 1.0),
     'tau':   (100.0, 600), #(100.0, 220.0) previously
-    'a':     (0.1, 2.0), #(0.1, 2.0) reduce !
+    'a':     (0.01, 2.0), #(0.1, 2.0) reduce !
 }
 
-grid_points = 50
+grid_points = 30 #50
 
 intervals = {
     'alpha': np.linspace(*bounds['alpha'], grid_points),
     'mu':    np.linspace(*bounds['mu'], grid_points),
     'sigma2': np.linspace(*bounds['sigma2'], grid_points), # TODO: choose between sigma and sigma2
     'tau':     np.linspace(*bounds['tau'], grid_points),
-    'a':   np.linspace(*bounds['a'], grid_points),
+    'a':   np.linspace(*bounds['a'], 100), # TODO: careful remember to change this later!
 }
-
-# mid point of the bounds
-init_params = [3.25, 0.25, 0.3, 110.0, 2]
-
-
-
-
 
 # for transition solver
 
@@ -83,7 +76,7 @@ assert X_OBS is not None and T_OBS is not None, (
 
 T_SWITCH = 1924.0   # density switches from linearized (q) to Strang (s) here
 
-N_STAT, N_NONSTAT = 20, 50
+N_STAT, N_NONSTAT = 5, 10 # before: 20, 50
 
 FP_N, FP_STEPS = 200, 100 #TODO: i have divided by 2 the resolution for faster speed but should improve for better accuracy
 # FP-solver resolution for the true-model transitions entering D_B
