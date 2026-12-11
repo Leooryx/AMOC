@@ -57,10 +57,10 @@ from likelihoods import *
 from example import joint_flattened, joint_true
 
 EXPERIMENTS = {
-    "Baseline": joint,
-    "Widened": joint_flattened,
+    #"Baseline": joint,
+    #"Widened": joint_flattened,
     #"FP_transition": joint_true,
-    #"valid_chi": valid_chi,   # validified possibility, Wilks chi2 (likelihoods.py)
+    "valid_chi": valid_chi,   # validified possibility, Wilks chi2 (likelihoods.py)
     #"valid_MC": valid_MC,     # validified possibility, Monte Carlo with m_sim samples
 }
 
@@ -676,11 +676,7 @@ def plot_evol_params(exp_name, T_values, opt, opt_nec, profiles, grids, t_c, pat
 
 def run_experiment(exp_name):
     likelihood = EXPERIMENTS[exp_name]
-    paths = experiment_paths(exp_name)
-
-    # 0) Validified experiments: raw MLE and seeded MLE file
-    if exp_name in VALIDIFIED_EXPERIMENTS:
-        prepare_validified(exp_name, paths["mle"])
+    paths = experiment_paths(exp_name)    
 
     # 1) MLE 
     init_params = [2.9787859333646143, 0.23453568965076632, 0.2791937786523765, 137.21292881382715, 0.8904140981432349] 
@@ -691,6 +687,9 @@ def run_experiment(exp_name):
     if exp_name == 'FP_transition':
         init_params = [2.5323101487759274,0.24614777268620208,0.24548249285520513,159.87635184859909,0.6006681032841692]
 
+    if exp_name in VALIDIFIED_EXPERIMENTS:
+        prepare_validified(exp_name, paths["mle"], init_params)
+    
     max_loglik_global, best_params, other_params = get_mle(exp_name, likelihood, paths["mle"], init_params)
 
     N_ENRICHED, Z_MAX = 50, 3.0

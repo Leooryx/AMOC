@@ -387,7 +387,7 @@ def _check_settings(exp_name):
         _write_atomic(path, json.dumps(s, indent=2))
 
 
-def _raw_mle(exp_name):
+def _raw_mle(exp_name, init_params):
     """MLE of the raw likelihood `joint` (computed once, then read from file)."""
     path = _valid_paths(exp_name)["raw_mle"]
     if os.path.exists(path):
@@ -396,7 +396,7 @@ def _raw_mle(exp_name):
         print(f"[{exp_name}] raw MLE loaded from {path}")
     else:
         print(f"[{exp_name}] Running MLE of the raw joint likelihood...")
-        max_loglik, best_params, other_params = MLE(joint, _THETA)
+        max_loglik, best_params, other_params = MLE(joint, _THETA, init_params)
         d = {"max_loglik_global": float(max_loglik),
              "best_params": {k: float(v) for k, v in best_params.items()},
              "other_params": {k: float(v) for k, v in other_params.items()}}
@@ -404,14 +404,14 @@ def _raw_mle(exp_name):
     return d["best_params"], d["other_params"]
 
 
-def prepare_validified(exp_name, mle_path):
+def prepare_validified(exp_name, mle_path, init_params):
     """Raw MLE of `joint` and seeded MLE file of the experiment (mle_path).
     Call it before get_mle() of the experiment."""
     os.makedirs(exp_name, exist_ok=True)
     _check_settings(exp_name)
 
     # 1) MLE of the raw likelihood
-    best_raw, other_raw = _raw_mle(exp_name)
+    best_raw, other_raw = _raw_mle(exp_name, init_params)
 
     # 2) MLE file of the experiment: pi_w = 1 at the raw MLE, i.e. -log pi_w = 0
     if not os.path.exists(mle_path):
