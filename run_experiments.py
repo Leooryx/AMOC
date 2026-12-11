@@ -688,6 +688,9 @@ def run_experiment(exp_name):
     if exp_name == 'Widened': 
         init_params =  [2.859509277149386, 0.2434598178043808, 0.27764988790213463, 162.82899555792628, 0.6722934720753514]
         # corresponds to Widened pen MLE
+    if exp_name == 'FP_transition':
+        init_params = [2.5323101487759274,0.24614777268620208,0.24548249285520513,159.87635184859909,0.6006681032841692]
+
     max_loglik_global, best_params, other_params = get_mle(exp_name, likelihood, paths["mle"], init_params)
 
     N_ENRICHED, Z_MAX = 50, 3.0

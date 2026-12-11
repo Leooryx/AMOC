@@ -363,8 +363,7 @@ def solve(p: Params, t_end: float, N: int = 600, dt: float = 0.01, t_start: floa
                     reached_t_end=bool(t >= t_end - 1e-12), residual_mass=float(S[-1]))
 
 
-FP_GRID_N = 200
-FP_DT = 0.1
+FP_DT = 1 / FP_time_steps
 FP_R = 3.0
 FP_IC_ABOVE_UNSTABLE = False
 
