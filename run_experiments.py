@@ -57,10 +57,10 @@ from likelihoods import *
 from example import joint_flattened, joint_true
 
 EXPERIMENTS = {
-    "Baseline": joint,
-    #"Widened": joint_flattened,
-    #"FP_transition": joint_true,
-    "valid_chi": approx_chi2,   # validified possibility, Wilks chi2 (likelihoods.py)
+    #"Baseline": joint,
+    "Widened": joint_flattened,
+    "FP_transition": joint_true,
+    #"valid_chi": approx_chi2,   # validified possibility, Wilks chi2 (likelihoods.py)
     #"valid_MC": valid_MC,     # validified possibility, Monte Carlo with m_sim samples
 }
 
@@ -627,41 +627,50 @@ def plot_poss_nec(exp_name, T_values, poss_values, nec_values, t_c, path, t_star
 
 
 def plot_evol_params(exp_name, T_values, opt, opt_nec, profiles, grids, t_c, path):
-    cmap_byr = LinearSegmentedColormap.from_list("BlueYellowRed", ["blue", "yellow", "red"])
-    labels = {"alpha": r"$\alpha$", "mu": r"$\mu$", "sigma2": r"$\sigma^2$", "tau": r"$\tau$", "a": r"$a$"}
+    cmap_byr = LinearSegmentedColormap.from_list(
+        "BlueYellowRed", ["blue", "yellow", "red"]
+    )
+    labels = {
+        "alpha": r"$\alpha$",
+        "mu": r"$\mu$",
+        "sigma2": r"$\sigma^2$",
+        "tau": r"$\tau$",
+        "a": r"$a$"
+    }
 
     fig, axes = plt.subplots(
-        nrows=len(params), ncols=2, figsize=(12, 8), sharex=True, layout="constrained"
+        nrows=len(params), ncols=1,
+        figsize=(12, 8), sharex=True, layout="constrained"
     )
-    axes[0, 0].set_title("Credibility (Possibility)")
-    axes[0, 1].set_title("Necessity")
+
+    axes[0].set_title("Credibility (Possibility)")
 
     line = None
     for row_idx, p_name in enumerate(params):
-        for col_idx, opt_dict in enumerate((opt, opt_nec)):
-            ax = axes[row_idx, col_idx]
-            y_data = opt_dict[p_name]
-            marginal_values = marginal_at(profiles, grids, p_name, y_data)
+        ax = axes[row_idx]
+        y_data = opt[p_name]
+        marginal_values = marginal_at(profiles, grids, p_name, y_data)
 
-            points = np.array([T_values, y_data]).T.reshape(-1, 1, 2)
-            segments = np.concatenate([points[:-1], points[1:]], axis=1)
-            segment_colors = (marginal_values[:-1] + marginal_values[1:]) / 2
+        points = np.array([T_values, y_data]).T.reshape(-1, 1, 2)
+        segments = np.concatenate([points[:-1], points[1:]], axis=1)
+        segment_colors = (marginal_values[:-1] + marginal_values[1:]) / 2
 
-            lc = LineCollection(segments, cmap=cmap_byr, norm=plt.Normalize(0, 1))
-            lc.set_array(segment_colors)
-            lc.set_linewidth(2)
+        lc = LineCollection(
+            segments, cmap=cmap_byr, norm=plt.Normalize(0, 1)
+        )
+        lc.set_array(segment_colors)
+        lc.set_linewidth(2)
 
-            line = ax.add_collection(lc)
-            ax.autoscale()
+        line = ax.add_collection(lc)
+        ax.autoscale()
 
-            ax.axvline(x=t_c, color="red", linestyle="--", alpha=0.7)
-            if col_idx == 0:
-                ax.set_ylabel(labels[p_name])
-            ax.grid(alpha=0.3)
+        ax.axvline(x=t_c, color="red", linestyle="--", alpha=0.7)
+        ax.set_ylabel(labels[p_name])
+        ax.grid(alpha=0.3)
 
-    axes[-1, 0].set_xlabel("Year")
-    axes[-1, 1].set_xlabel("Year")
+    axes[-1].set_xlabel("Year")
     fig.suptitle(exp_name)
+
     if line is not None:
         cbar = fig.colorbar(line, ax=axes, orientation="vertical")
         cbar.set_label("Marginal Possibility")
