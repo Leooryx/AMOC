@@ -57,10 +57,10 @@ from likelihoods import *
 from example import joint_flattened, joint_true
 
 EXPERIMENTS = {
-    #"Baseline": joint,
+    "Baseline": joint,
     #"Widened": joint_flattened,
     #"FP_transition": joint_true,
-    "valid_chi": valid_chi,   # validified possibility, Wilks chi2 (likelihoods.py)
+    "valid_chi": approx_chi2,   # validified possibility, Wilks chi2 (likelihoods.py)
     #"valid_MC": valid_MC,     # validified possibility, Monte Carlo with m_sim samples
 }
 
@@ -687,8 +687,6 @@ def run_experiment(exp_name):
     if exp_name == 'FP_transition':
         init_params = [2.5323101487759274,0.24614777268620208,0.24548249285520513,159.87635184859909,0.6006681032841692]
 
-    if exp_name in VALIDIFIED_EXPERIMENTS:
-        prepare_validified(exp_name, paths["mle"], init_params)
     
     max_loglik_global, best_params, other_params = get_mle(exp_name, likelihood, paths["mle"], init_params)
 

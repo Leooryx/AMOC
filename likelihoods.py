@@ -14,6 +14,9 @@ from utils import *
 # params=(mu_0, rho, gamma^2, A, tau_r) ???
 
 
+penalty = False
+
+
 
 # 1. Ornstein-Uhlenbeck likelihood on stationary data. 
 
@@ -99,11 +102,9 @@ def pseudo_negloglik(pars):
 def joint(pars): 
     alpha, mu, sigma2, tau, a = pars
     
-    # ---------------------------------------------------------
-    # PHASE 1 : Stationnaire (Ornstein-Uhlenbeck) pour t < t0
-    # ---------------------------------------------------------
+    # stationary likelihood
     Xupp_s, Xlow_s = statio_data[1:], statio_data[:-1]
-    n_s = len(statio_data)
+    n_s = len(statio_data) - 1 # number of transition = number of points - 1 or 2
     
     gamma2 = sigma2 / (2 * alpha)
     rho = np.exp(-alpha * delta_t)
@@ -111,27 +112,18 @@ def joint(pars):
     m_part_s = Xupp_s - Xlow_s * rho - mu * (1 - rho)
     v_part_s = gamma2 * (1 - rho**2)
     
-    # Log-vraisemblance OU (à une constante près)
-    ll_ou = - n_s * np.log(v_part_s) - np.sum(m_part_s**2 / v_part_s)
+    ll_ou = 0.5 * (- n_s * np.log(v_part_s) - np.sum(m_part_s**2 / v_part_s))
     
-    # ---------------------------------------------------------
-    # PHASE 2 : Non-Stationnaire (Strang Splitting) pour t >= t0
-    # ---------------------------------------------------------
-    # Relations déterministes exactes du modèle
+    # Non-stationary distribution
     m = mu - alpha / (2 * a)
     lambda0 = -(alpha**2) / (4 * a)
     
     Xupp_ns, Xlow_ns = nonstatio_data[1:], nonstatio_data[:-1]
-    n_ns = len(nonstatio_data)
-    time_seq = delta_t * np.arange(1, n_ns)
+    n_ns = len(nonstatio_data) - 1
+    time_seq = delta_t * np.arange(0, n_ns) # from the corrected version of the article: we need t_{i-1} not t_i
     
     # Évolution de lambda(t)
     lam_seq = lambda0 * (1 - time_seq / tau)
-    
-    """# Sécurité numérique : si les paramètres proposés par l'optimiseur
-    # font basculer lambda en positif avant la fin des données, on rejette.
-    if np.any(-a * lam_seq <= 0) or np.any(-lam_seq / a <= 0):
-        return 1e10"""
         
     alpha_seq  = 2 * np.sqrt(-a * lam_seq)
     gamma2_seq = sigma2 / (2 * alpha_seq)
@@ -151,16 +143,20 @@ def joint(pars):
     det_Dfh = 1 / (a * delta_t * (Xupp_ns - mu_seq) / 2 - 1)**2
     
     # removed penalty
-    pen_term = 0 #0.004 * n_ns * (1/a - 1) if a < 1 else 0
+    pen_term = (0.004 * n_ns * (1/a - 1) if a < 1 else 0) if penalty else 0
     
-    ll_ns = - np.sum(np.log(var_part_ns)) - np.sum(m_part_ns**2 / var_part_ns) + \
-             2 * np.sum(np.log(det_Dfh)) - pen_term
+    ll_ns = - 0.5 * np.sum(np.log(var_part_ns)) - 0.5 * np.sum(m_part_ns**2 / var_part_ns) + \
+             np.sum(np.log(det_Dfh)) - pen_term
              
     joint_ll = ll_ou + ll_ns
     return -joint_ll  
 
+def approx_chi2(pars): 
+    max_loglik_global = 2682.973216054774 if penalty else 2683.733594608748
+    logR = -joint(pars) - max_loglik_global
+    return -chi2.logsf(-2*logR, df=5) #-np.log(1 - chi2.cdf(-2*logR, df=5)) # or use the log of the survival function for better accuracy
 
-
+# -chi2.logsf(-2*logR, df=5) 
 ####
 
 import os

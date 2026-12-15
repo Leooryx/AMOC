@@ -76,15 +76,15 @@ assert X_OBS is not None and T_OBS is not None, (
 
 T_SWITCH = 1924.0   # density switches from linearized (q) to Strang (s) here
 
-N_STAT, N_NONSTAT = 5, 10 # before: 20, 50
+N_STAT, N_NONSTAT = 20, 50 #5, 10 # before: 20, 50
 
 
-# fp_tipping steps
-FP_GRID_N = 200
-FP_time_steps = 100
+# fp_tipping steps, lower precision for experiments. 
+FP_GRID_N = 100
+FP_time_steps = 80
 
 # FP transition solver's steps
-FP_N, FP_STEPS = 200, 100 #TODO: i have divided by 2 the resolution for faster speed but should improve for better accuracy
+FP_N, FP_STEPS = 100, 80 #TODO: i have divided by 2 the resolution for faster speed but should improve for better accuracy
 # FP-solver resolution for the true-model transitions entering D_B
 
 def _pick(idx, k):
