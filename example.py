@@ -201,9 +201,14 @@ def s_density(theta, x_prev, t_prev, h, x_next):
     hs = h / 2.0
     y1 = _phi(hs, x_prev, a, mu_t)                 # phi_{h/2}(x_t)
     m_y1 = y1 * rho_t + mu_t * (1.0 - rho_t)        # m_t(phi_{h/2}(x_t))
-    y2 = _phi_inv(hs, x_next, a, mu_t)              # (phi_{h/2})^{-1}(x_{t+h})
+    # SPEED: _phi_inv and _phi_inv_jac both compute the same guarded denominator;
+    # it is computed once here with the exact same expressions.
+    d = x_next - mu_t
+    denom = 1.0 - a * hs * d
+    denom = np.where(np.abs(denom) < 1e-10, np.sign(denom) * 1e-10 + 1e-10, denom)
+    y2 = mu_t + d / denom                           # = _phi_inv(hs, x_next, a, mu_t)
     Z = y2 - m_y1
-    jac = np.abs(_phi_inv_jac(hs, x_next, a, mu_t))
+    jac = np.abs(1.0 / denom ** 2)                  # = np.abs(_phi_inv_jac(hs, x_next, a, mu_t))
     return np.exp(-0.5 * Z ** 2 / Omega_t) / np.sqrt(2 * np.pi * Omega_t) * jac
 
 
@@ -212,7 +217,9 @@ def s_density(theta, x_prev, t_prev, h, x_next):
 #    expects: takes the (n,N) window array and returns density row by row.
 # ============================================================================
 
-def make_approx_pdf(theta, x_prev, t_prev, t_next):
+def _make_approx_pdf_full(theta, x_prev, t_prev, t_next):
+    """Original version (q and s on every row, then np.where). Kept as the
+    fallback for query arrays that are not one row per transition."""
     x_prev = np.asarray(x_prev, dtype=float)[:, None]
     t_prev_c = np.asarray(t_prev, dtype=float)[:, None]
     h = (np.asarray(t_next, dtype=float) - np.asarray(t_prev, dtype=float))[:, None]
@@ -227,6 +234,52 @@ def make_approx_pdf(theta, x_prev, t_prev, t_next):
     return pdf
 
 
+# SPEED: np.where(t_prev < T_SWITCH, q, s) keeps q on the rows before T_SWITCH
+# and s on the others, so q is now computed only on the first rows and s only
+# on the second ones. Every operation is elementwise, so each kept value is
+# computed by exactly the same operations as before (bit-for-bit identical).
+
+def _split_rows(x_prev, t_prev, t_next):
+    """Row selection (q rows / s rows) and the per-row inputs of each group."""
+    x_prev = np.asarray(x_prev, dtype=float)[:, None]
+    t_prev_c = np.asarray(t_prev, dtype=float)[:, None]
+    h = (np.asarray(t_next, dtype=float) - np.asarray(t_prev, dtype=float))[:, None]
+    use_q = (t_prev_c < T_SWITCH)[:, 0]
+    use_s = ~use_q
+    return (use_q, use_s,
+            (x_prev[use_q], t_prev_c[use_q], h[use_q]),
+            (x_prev[use_s], t_prev_c[use_s], h[use_s]))
+
+
+def _approx_pdf_rows(theta, split, x_q, x_s, shape):
+    """Same values as _make_approx_pdf_full(...)(x), with x_q = x[use_q], x_s = x[use_s]."""
+    use_q, use_s, (xp_q, tp_q, h_q), (xp_s, tp_s, h_s) = split
+    out = np.empty(shape)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        if use_q.any():
+            out[use_q] = q_density(theta, xp_q, tp_q, h_q, x_q)
+        if use_s.any():
+            out[use_s] = s_density(theta, xp_s, tp_s, h_s, x_s)
+    out = np.maximum(out, 0.0)
+    # = np.nan_to_num(out, nan=0.0, posinf=0.0): after np.maximum(., 0) no -inf
+    # is left, so only NaN and +inf need replacing by 0.
+    out[~np.isfinite(out)] = 0.0
+    return out
+
+
+def make_approx_pdf(theta, x_prev, t_prev, t_next):
+    split = _split_rows(x_prev, t_prev, t_next)
+    n = split[0].shape[0]
+
+    def pdf(x):
+        x = np.asarray(x, dtype=float)
+        if x.ndim == 2 and x.shape[0] == n:      # one row per transition (the usual case)
+            return _approx_pdf_rows(theta, split, x[split[0]], x[split[1]], x.shape)
+        return _make_approx_pdf_full(theta, x_prev, t_prev, t_next)(x)
+
+    return pdf
+
+
 
 # ============================================================================
 # 5) flattened log-likelihood:  sup_tilde_theta [ -D_B_sum(theta,tilde) + (-joint(tilde)) ]
@@ -236,9 +289,24 @@ def flattened_loglik(theta, params, gamma=gamma):
     p = theta_to_fp_params(theta, t0)
     sol = transition_densities(p, X_PREV, T_PREV, T_NEXT, N=FP_N, n_steps=FP_STEPS)
 
+    # SPEED: everything below depends only on the outer theta (through sol),
+    # so it is built once here instead of at each of the ~250 inner evaluations.
+    split = _split_rows(X_PREV, T_PREV, T_NEXT)
+    x_q, x_s = sol.x[split[0]], sol.x[split[1]]
+    p_pos = np.maximum(sol.pdf_grid, 0.0)
+    p_esc = np.clip(sol.escaped, 0.0, 1.0)
+    dx, shape = sol.dx, sol.x.shape
+
     def inner_objective(tilde_theta):
-        q_pdf = make_approx_pdf(tilde_theta, X_PREV, T_PREV, T_NEXT)
-        D_B_sum = sol.bhattacharyya(q_pdf).sum()
+        # q_pdf = make_approx_pdf(tilde_theta, X_PREV, T_PREV, T_NEXT); D_B = sol.bhattacharyya(q_pdf)
+        # written out below with the theta-only parts (p_pos, p_esc) hoisted.
+        # Same operations, same order as TransitionSolution.bhattacharyya.
+        q = np.maximum(_approx_pdf_rows(tilde_theta, split, x_q, x_s, shape), 0.0)
+        q_escaped = np.clip(1.0 - np.sum(q, axis=1) * dx, 0.0, 1.0)
+        bc = np.sum(np.sqrt(p_pos * q), axis=1) * dx
+        bc = bc + np.sqrt(p_esc * q_escaped)
+        D_B = np.maximum(-np.log(np.clip(bc, 1e-300, 1.0)), 0.0)
+        D_B_sum = D_B.sum()
         #print(D_B_sum)
         return gamma * D_B_sum / (N_STAT + N_NONSTAT +1)   + joint(list(tilde_theta))  #joint is the joint negloglik
         # plus for joint bc want to minimize

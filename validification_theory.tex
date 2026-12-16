@@ -1,0 +1,60 @@
+\documentclass{article}
+\usepackage{graphicx} % Required for inserting images
+\usepackage{amsfonts, amsmath, amssymb, bbm}
+
+\title{About Validification}
+\author{Leroy Léo}
+\date{November 2026}
+
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+\maketitle
+
+
+\section{Definitions and properties (from "Possibilistic inferential models: a review")}
+
+Notations: for $ Z \sim P_\theta$, if $Z=z$, $\theta \mapsto L_z(\theta) = p_\theta(z)$ is the likelihood. \\
+
+Goal: We want to construct a data-dependent probability $Q_Z$ such that if the true parameter $\theta^* \in H$, $H \mapsto \sup_{\theta \notin H} P_\theta(Q_Z(H))$ be small. Problem: Balch et all. (2019) show that it is impossible if $Q_Z$ is only built on probabilities. \\
+%fact checking required!!!!
+
+
+Protocol with possibility theory: 
+\begin{enumerate}
+    \item Construct a posterior possibility function: $R(z,\theta) := \frac{p_\theta(z)}{\sup_\psi p_\psi(z)}$.
+    \item Validify the posterior: $\pi_z(\theta) := P_\theta(R(Z, \theta) \leq R(z, \theta))$ where $Z \sim P_\theta$. 
+\end{enumerate}
+
+Intuition about the definition of $\pi$ (beyond having the right properties): $R$ gives a possibility value which ranks the values of $\theta$. The likelihood ratio measures how well a parameter explains the observed data relative to the best-fitting parameter. A possibility value of 0.1 has no absolute (only relative) meaning, unlike a probability value of 0.1 (in the frequentist perspective for example). The mathematical definition of validification here indicates how likely it is to observe such measured likelihood ratio across repeated experiments, assuming $\theta$ is true. The validified posterior is not a probability: it is still a possibility function, however with frequentist interpretation. \\
+
+Remark: if several parameters are at play, we can remove the nuisance parameters $\phi$ by taking the supremum: $\pi_z(\theta) := \sup_\phi P_\theta(R(Z, \theta, \phi) \leq R(z, \theta, \phi))$. \\
+
+Reminder: A large value of necessity for $H$ indicates that H is plausible and believable (strong support). \\
+
+Sampling-based reliability properties of validification:
+\begin{enumerate}
+    \item Strongly valid: $\sup_\theta P_\theta(\pi_Z(\theta) \leq \alpha) \leq \alpha$, $\forall \alpha \in [0,1]$. 
+    \item $C_\alpha(z) := \{\theta : \pi_z(\theta) \geq \alpha\}$ is a $100 \cdot (1 - \alpha) \%$ confidence set (frequentist perspective). 
+\end{enumerate}
+
+\section{Computational approximations of $\pi$}
+
+%there's also a variational-like approximation, cf Ryan Martin. 
+
+Naive approach: for $n$ observed samples $z_n$,
+
+\[
+\pi_{z_n}(\theta) \approx \frac{1}{M} \sum_{m=1}^{M} \mathbbm{1}(\{R(Z_{m, \theta}, \theta) \leq R(z^n, \theta)\}), \quad \text{for} \quad Z_{m, \theta} \sim P_\theta. 
+\]
+
+Faster approximation: use $\chi_d^2$, whose cdf is $F_d$, approximation when likelihood is concentrated as a Gaussian
+$$
+\pi_{z_n}(\theta) \approx 1 - F_d(-2 \log R(z_n, \theta))
+$$
+
+3 remarks: With the Monte Carlo approximation, we need to sample new data at every optimization step. This can be very slow. Empirically, the $\chi^2_d$ approximation is more conservative (generates more uncertainty) than the MC approach. 
+
+
+\end{document}
