@@ -14,7 +14,7 @@ from utils import *
 # params=(mu_0, rho, gamma^2, A, tau_r) ???
 
 
-penalty = False
+penalty = True
 
 
 

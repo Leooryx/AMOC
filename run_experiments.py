@@ -59,7 +59,7 @@ from example import joint_flattened, joint_true
 EXPERIMENTS = {
     #"Baseline": joint,
     "Widened": joint_flattened,
-    "FP_transition": joint_true,
+    #"FP_transition": joint_true,
     #"valid_chi": approx_chi2,   # validified possibility, Wilks chi2 (likelihoods.py)
     #"valid_MC": valid_MC,     # validified possibility, Monte Carlo with m_sim samples
 }
@@ -640,7 +640,7 @@ def plot_evol_params(exp_name, T_values, opt, opt_nec, profiles, grids, t_c, pat
 
     fig, axes = plt.subplots(
         nrows=len(params), ncols=1,
-        figsize=(12, 8), sharex=True, layout="constrained"
+        figsize=(6, 8), sharex=True, layout="constrained"
     )
 
     axes[0].set_title("Credibility (Possibility)")
