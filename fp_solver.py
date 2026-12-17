@@ -42,12 +42,12 @@ _TOL_TRANSITION = 1e-8
 
 @dataclass
 class Params:
-    A: float = 1.0
-    m: float = 1.0
-    lambda0: float = -0.5
-    t0: float = 5.0
-    tau_r: float = 20.0
-    sigma: float = 0.2
+    A: float
+    m: float
+    lambda0: float 
+    t0: float 
+    tau_r: float
+    sigma: float
     r: float = FP_R                 # tipping: reflecting right boundary
     border: float = border          # tipping: absorbing left boundary
     x_esc: Optional[float] = None   # transition: point of no return; None -> x_escape() default
@@ -357,13 +357,10 @@ class Solution:
 
 
 def initial_condition(grid: Grid, p: Params, t_start: float,
-                      mean_x: Optional[float] = None, std_x: Optional[float] = None) -> np.ndarray:
+                      mean_x: Optional[float] = None, std_x = 0.2) -> np.ndarray:
     lam_start = float(lam(t_start, p))
     if mean_x is None:
         mean_x = p.m + np.sqrt(max(-lam_start, 0.0) / p.A)
-    if std_x is None:
-        curv = 2.0 * p.A * np.sqrt(max(-lam_start, 0.0) / p.A)
-        std_x = 3.0 * p.sigma / np.sqrt(curv) if curv > 0 else 3.0 * p.sigma
     return _gaussian_ic(grid.N, p.border, 1.0, grid.dx, float(mean_x), float(std_x))
 
 

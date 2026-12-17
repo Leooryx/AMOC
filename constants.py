@@ -86,7 +86,6 @@ MAX_LOGLIK_JOINT = {True: 2682.973216054774, False: 2683.733594608748}
 
 gamma = 30000        # scaling of the Bhattacharyya distance in the widened likelihood
 
-T_SWITCH = 1924.0    # approximate density switches from linearized (q) to Strang (s) 
 N_STAT, N_NONSTAT = 20, 50   # transitions entering the Bhattacharyya distance (before / after t0)
 
 m_sim = 500          # Monte Carlo samples for validification
