@@ -1,9 +1,14 @@
 """
 Possibility / necessity of AMOC tipping before time T, for several experiments.
 
-    python run_experiments.py                    run the experiments of EXPERIMENTS
-    python run_experiments.py Baseline Widened   run the given experiments
-    python run_experiments.py --analyse          post-process the finished experiments
+    python run_experiments.py                              run the experiments of EXPERIMENTS
+    python run_experiments.py Baseline Widened             run the given experiments
+    python run_experiments.py --analyse                    run EXPERIMENTS and COMPARED, analyse them,
+                                                           and compare the experiments of COMPARED
+    python run_experiments.py --analyse Baseline Widened   run, analyse and compare the given experiments
+
+Experiments are always run first (a finished stage is only reloaded, so this is
+cheap when the results already exist): --analyse never needs a previous run.
 
 The experiments only differ by their likelihood (likelihoods.LIKELIHOODS).
 For each experiment `<exp>`, the folder results/<exp>/ contains:
@@ -54,9 +59,9 @@ from plot_functions import (plot_profiles, plot_profiles_matrix, plot_poss_nec, 
                             plot_compare_marginals)
 
 
-EXPERIMENTS = ["Baseline", "Widened"]            # among "Baseline", "Widened", "FP_transition", "valid_chi"
+EXPERIMENTS = ["Baseline", "valid_chi"]            # among "Baseline", "Widened", "FP_transition", "valid_chi"
 MATRIX_PLOT = False                  # 5x5 matrix of 2D marginals instead of one row of 1D marginals
-COMPARED = ("Baseline", "Widened")   # experiments compared in results/outputs/
+COMPARED = ("Baseline", "valid_chi")   # experiments compared in results/outputs/
 BOX_SIZES = [5]                      # years per bin of the histograms
 
 
@@ -845,11 +850,26 @@ def analyse_experiment(exp_name, M=1000):
     plot_tipping_time_density(exp_name, tipping_time_densities(exp_name, M=M), paths["fig_density"](M))
 
 
-def compare_experiments(exp_names=COMPARED, linestyles=("-", ":")):
-    """Possibility / necessity and marginals of several experiments on the same figures."""
-    exp_names = [e for e in exp_names if experiment_is_complete(e)]
-    if not exp_names:
-        return
+COMPARE_LINESTYLES = ("-", ":", "--", "-.")          # one per compared experiment
+COMPARE_MLE_COLORS = ("black", "grey", "dimgrey", "silver")
+
+
+def compare_experiments(exp_names=COMPARED):
+    """Possibility / necessity and marginals of several experiments superposed on the same
+    figures. Every experiment must be finished: a missing one is an error, not skipped,
+    so that a comparison figure never silently shows a single experiment."""
+    exp_names = list(dict.fromkeys(exp_names))
+    if len(exp_names) < 2:
+        raise ValueError(f"A comparison needs at least 2 experiments, got {exp_names}.")
+    if len(exp_names) > len(COMPARE_LINESTYLES):
+        raise ValueError(f"At most {len(COMPARE_LINESTYLES)} experiments can be compared, got {exp_names}.")
+    missing = [e for e in exp_names if not experiment_is_complete(e)]
+    if missing:
+        raise RuntimeError(f"Cannot compare {exp_names}: {missing} not finished "
+                           f"(expected in {[str(experiment_paths(e)['dir']) for e in missing]}).")
+
+    n = len(exp_names)
+    linestyles = COMPARE_LINESTYLES[:n]
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
     name = "_vs_".join(exp_names)
 
@@ -859,18 +879,41 @@ def compare_experiments(exp_names=COMPARED, linestyles=("-", ":")):
         best = load_mle(exp_name)["best_params"]
         curves.append((exp_name, ls, d["T"], d["poss"], d["nec"], best["tau"] + t0))
         margs.append((exp_name, *load_profiles(exp_name), best))
-    plot_compare_possTip(curves, str(OUTPUTS_DIR / f"{name}_possTip.png"))
-    plot_compare_marginals(margs, str(OUTPUTS_DIR / f"{name}_marginals.png"), linestyles=linestyles)
+
+    poss_path = str(OUTPUTS_DIR / f"{name}_possTip.png")
+    marg_path = str(OUTPUTS_DIR / f"{name}_marginals.png")
+    plot_compare_possTip(curves, poss_path)
+    plot_compare_marginals(margs, marg_path, linestyles=linestyles,
+                           mle_colors=COMPARE_MLE_COLORS[:n],
+                           text_heights=tuple(np.linspace(0.4, 0.9, n)))
+    print(f"Comparison written: {poss_path}, {marg_path}")
 
 
 if __name__ == "__main__":
     # Everything with side effects stays behind this guard: worker processes
     # re-import this file and must only pick up the definitions above.
     args = sys.argv[1:]
-    if "--analyse" in args:
-        for exp_name in [a for a in args if a != "--analyse"] or LIKELIHOODS:
+    analyse = "--analyse" in args
+    unknown_flags = [a for a in args if a.startswith("--") and a != "--analyse"]
+    names = [a for a in args if not a.startswith("--")]
+    if unknown_flags:
+        sys.exit(f"Unknown option(s) {unknown_flags}; the only option is --analyse.")
+
+    # experiments to run: the given ones, else EXPERIMENTS; with --analyse, also those
+    # compared (the given ones if there are at least 2, else COMPARED)
+    to_run = names or list(EXPERIMENTS)
+    compared = (names if len(names) >= 2 else list(COMPARED)) if analyse else []
+    to_run = list(dict.fromkeys(to_run + compared))   # unique, order kept
+
+    # check the names before hours of computation, not after
+    unknown = [e for e in to_run if e not in LIKELIHOODS]
+    if unknown:
+        sys.exit(f"Unknown experiment(s) {unknown}; available: {list(LIKELIHOODS)}.")
+
+    for exp_name in to_run:
+        run_experiment(exp_name)   # reloads every finished stage, computes only what is missing
+
+    if analyse:
+        for exp_name in to_run:
             analyse_experiment(exp_name)
-        compare_experiments()
-    else:
-        for exp_name in args or EXPERIMENTS:
-            run_experiment(exp_name)
+        compare_experiments(compared)
