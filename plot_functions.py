@@ -25,7 +25,7 @@ def _draw_profiles(axes, profiles, grids, estimates, label, ls="-", mle_color="b
         if key in estimates:
             x = estimates[key]
             ax.axvline(x, color=mle_color, linestyle=":", label=mle_label)
-            ax.text(x, text_height, f"{x:.3g}", rotation=90, ha="left", va="top", fontsize=9, color=mle_color)
+            ax.text(x, text_height, f"{x:.2f}", rotation=90, ha="left", va="top", fontsize=9, color=mle_color)
 
 
 def _finish_profiles(fig, axes, pic_name, title, legend_fontsize=None):
@@ -53,7 +53,7 @@ def plot_profiles(profiles, estimates, pic_name, grids=None):
 
 
 def plot_compare_marginals(experiments, pic_name, linestyles=("-", ":"),
-                           mle_colors=("black", "grey"), text_heights=(0.4, 0.75)):
+                           mle_colors=("black", "darklategrey"), text_heights=(0.4, 0.75)):
     """Marginal possibilities of several experiments on the same graph, one line style per experiment.
     experiments: list of (exp_name, profiles, grids, estimates)."""
     fig, axes = plt.subplots(1, len(params), figsize=(3.6 * len(params), 4), sharey=True)

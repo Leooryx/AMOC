@@ -64,7 +64,7 @@ bounds = {
     "a":      (0.01, 2.0),     # (0.1, 2.0) previously
 }
 
-grid_points = 50
+grid_points = 5 #50
 intervals = {p: np.linspace(*bounds[p], grid_points) for p in params}
 
 # starting points of the MLE (MLE of earlier runs, for faster computations)
@@ -79,7 +79,7 @@ INIT_PARAMS = {
 # Likelihoods
 # =============================================================================
 
-penalty = True       # penalty on small a in the Strang pseudo-likelihood
+penalty = True       # penalty on small A in the Strang pseudo-likelihood
 
 # max log-likelihood of joint` used by the chi2 validification
 MAX_LOGLIK_JOINT = {True: 2682.973216054774, False: 2683.733594608748}
@@ -88,7 +88,6 @@ gamma = 30000        # scaling of the Bhattacharyya distance in the widened like
 
 N_STAT, N_NONSTAT = 20, 50   # transitions entering the Bhattacharyya distance (before / after t0)
 
-m_sim = 500          # Monte Carlo samples for validification
 
 
 # =============================================================================
@@ -110,7 +109,7 @@ FP_N, FP_STEPS = 100, 80       # TODO: resolution halved for speed, increase for
 # Experiments
 # =============================================================================
 
-N_T_POINTS = 50                                    # T grid of possibility / necessity
+N_T_POINTS = 10 #50                                    # T grid of possibility / necessity
 T_VALUES = np.linspace(2020, end_year, num=N_T_POINTS)
 FREEZE_THRESHOLD = 0.99        # possibility / necessity no longer computed once above
 

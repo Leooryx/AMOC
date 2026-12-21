@@ -8,7 +8,7 @@ from scipy.integrate import cumulative_trapezoid
 from scipy.interpolate import interp1d
 from tqdm import tqdm
 
-from constants import t0, delta_t, from_t0, bounds, intervals
+from constants import t0, delta_t, from_t0, bounds, intervals, border
 
 
 np.random.seed(123)
@@ -132,7 +132,7 @@ def S_onestep(sigma, lambda_val, m, a, Xt):
     return Xt_plus_1
 
 
-def X_traj(params, x0, border, t_start=1870.0, t_end=2500.0, delta_t=1.0 / 12.0):
+def X_traj(params, x0, border=border, t_start=1870.0, t_end=2500.0, delta_t=1.0 / 12.0):
     """Simulate a trajectory and record when X crosses below `border`."""
     sigma = params["sigma2"] ** 0.5
     tau = params["tau"]
@@ -169,13 +169,77 @@ def X_traj(params, x0, border, t_start=1870.0, t_end=2500.0, delta_t=1.0 / 12.0)
     }
 
 
+# 2 codes for Monte Carlo validification
+def S_onestep_vec(sigma, lambda_val, m, a, Xt, dWt, delta_t=1.0 / 12.0):
+    return (
+        Xt
+        - a * (Xt - m) ** 2 * delta_t
+        - lambda_val * delta_t
+        + sigma * np.sqrt(delta_t) * dWt
+    )
+
+def X_traj_batch(
+    params,
+    x0_all,
+    noise_matrix,
+    border=border,
+    t_start=1870.0,
+    delta_t=1.0 / 12.0,
+):
+    """Simulate M trajectories simultaneously using a pre-generated noise matrix."""
+    sigma = params["sigma2"] ** 0.5
+    tau = params["tau"]
+    a = params["a"]
+    lambda0 = params["lambda0"]
+    m = params["m"]
+
+    M, n_steps = noise_matrix.shape
+    X = np.empty((M, n_steps + 1))
+    X[:, 0] = x0_all
+
+    # Track when each trajectory ends (default: runs all n_steps)
+    end_idx = np.full(M, n_steps + 1, dtype=int)
+    alive = np.ones(M, dtype=bool)
+
+    x = x0_all.copy()
+    t = t_start
+    for k in range(n_steps):
+        if not np.any(alive):
+            break
+
+        if t < t0:
+            current_lambda = lambda0
+        else:
+            current_lambda = lambda0 * (1.0 - (t - t0) / tau)
+
+        x_next = S_onestep_vec(
+            sigma=sigma,
+            lambda_val=current_lambda,
+            m=m,
+            a=a,
+            Xt=x[alive],
+            dWt=noise_matrix[alive, k],
+            delta_t=delta_t,
+        )
+        x[alive] = x_next
+        X[alive, k + 1] = x_next
+        t += delta_t
+
+        # Record trajectories that just crossed below border
+        newly_tipped = alive & (x <= border)
+        if np.any(newly_tipped):
+            end_idx[newly_tipped] = k + 2  # inclusive slice length
+            alive[newly_tipped] = False
+
+    return X, end_idx
+
 
 # =============================================================================
 # MLE and marginal possibility profiles
 # =============================================================================
 
 def MLE(function, params, init_params):
-    res = minimize(function, init_params, method="Nelder-Mead", bounds=b(params))
+    res = minimize(function, init_params, method="L-BFGS-B", bounds=b(params), options={"ftol": 1e-4, "gtol": 1e-4})
 
     max_loglik = -res.fun
     best_params = dict(zip(params, res.x))
