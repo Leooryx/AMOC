@@ -64,7 +64,7 @@ bounds = {
     "a":      (0.01, 2.0),     # (0.1, 2.0) previously
 }
 
-grid_points = 5 #50
+grid_points = 30 #50
 intervals = {p: np.linspace(*bounds[p], grid_points) for p in params}
 
 # starting points of the MLE (MLE of earlier runs, for faster computations)
@@ -109,7 +109,7 @@ FP_N, FP_STEPS = 100, 80       # TODO: resolution halved for speed, increase for
 # Experiments
 # =============================================================================
 
-N_T_POINTS = 10 #50                                    # T grid of possibility / necessity
+N_T_POINTS = 30 #50                                    # T grid of possibility / necessity
 T_VALUES = np.linspace(2020, end_year, num=N_T_POINTS)
 FREEZE_THRESHOLD = 0.99        # possibility / necessity no longer computed once above
 
