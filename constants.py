@@ -70,10 +70,9 @@ intervals = {p: np.linspace(*bounds[p], grid_points) for p in params}
 # starting points of the MLE (MLE of earlier runs, for faster computations)
 INIT_PARAMS = {
     "Baseline":      [3.0454761739373595, 0.2335009682985372, 0.2797887859563628, 128.2461442288979, 0.9999999989915622],  # Baseline pen
-    "Widened":       [2.893057666061213, 0.24334405914888377, 0.2786213721440235, 160.76727795303714, 0.689758183155577],    # Widened pen
+    "Widened":       [2.8477, 0.2432, 0.2786, 177.7242, 0.6005],    # Widened pen
     "FP_transition": [2.509293988487569, 0.24628604442137256, 0.24206991534138944, 163.42645161400844, 0.5786670703952472],
 }
-
 
 # =============================================================================
 # Likelihoods
@@ -84,7 +83,7 @@ penalty = True       # penalty on small A in the Strang pseudo-likelihood
 # max log-likelihood of joint` used by the chi2 validification
 MAX_LOGLIK_JOINT = {True: 2682.973216054774, False: 2683.733594608748}
 
-gamma = 30000        # scaling of the Bhattacharyya distance in the widened likelihood
+gamma = 50000        # scaling of the Bhattacharyya distance in the widened likelihood
 
 N_STAT, N_NONSTAT = 20, 50   # transitions entering the Bhattacharyya distance (before / after t0)
 

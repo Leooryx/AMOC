@@ -59,7 +59,7 @@ from plot_functions import (plot_profiles, plot_profiles_matrix, plot_poss_nec, 
                             plot_compare_marginals)
 
 
-EXPERIMENTS = ["valid_MC"]            # among "Baseline", "Widened", "FP_transition", "valid_chi"
+EXPERIMENTS = ["Widened"]            # among "Baseline", "Widened", "FP_transition", "valid_chi", "valid_MC"
 MATRIX_PLOT = False                  # 5x5 matrix of 2D marginals instead of one row of 1D marginals
 COMPARED = ("Baseline", "valid_chi", "valid_MC")   # experiments compared in results/outputs/
 BOX_SIZES = [5]                      # years per bin of the histograms

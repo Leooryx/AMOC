@@ -239,7 +239,7 @@ def X_traj_batch(
 # =============================================================================
 
 def MLE(function, params, init_params):
-    res = minimize(function, init_params, method="L-BFGS-B", bounds=b(params), options={"ftol": 1e-4, "gtol": 1e-4})
+    res = minimize(function, init_params, method="Nelder-Mead", bounds=b(params), options={"fatol": 1e-4, "xatol": 1e-4})
 
     max_loglik = -res.fun
     best_params = dict(zip(params, res.x))
