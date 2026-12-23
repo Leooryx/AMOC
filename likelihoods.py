@@ -11,13 +11,15 @@ Negative log-likelihoods of theta = (alpha, mu, sigma2, tau, a).
 LIKELIHOODS maps the name of each experiment to its negative log-likelihood.
 """
 
+from concurrent.futures import ProcessPoolExecutor
+
 import numpy as np
 from scipy.optimize import minimize
 from scipy.stats import chi2
 
 from constants import (t0, delta_t, statio_data, nonstatio_data, params, penalty, MAX_LOGLIK_JOINT,
-                       gamma, N_STAT, N_NONSTAT, X_OBS, T_OBS, FP_N, FP_STEPS, NM_OPTIONS, INIT_PARAMS, border, n)
-from utils import b, m_formula, lambda0_formula, lambda_t_formula, exact_cache, X_traj, MLE, all_params
+                       gamma, N_STAT, N_NONSTAT, X_OBS, T_OBS, FP_N, FP_STEPS, NM_OPTIONS, INIT_PARAMS, border, n, start_year)
+from utils import b, m_formula, lambda0_formula, lambda_t_formula, exact_cache, MLE, all_params, X_traj_batch
 from fp_solver import theta_to_fp_params, transition_densities, escaped_mass, bhattacharyya_distance
 
 
@@ -155,71 +157,19 @@ def approx_chi2(pars):
     return -chi2.logsf(-2*logR, df=5)  # log of the survival function for better accuracy
 
 
-class  StopOptimization(Exception):
+class StopOptimization(Exception):
     pass
-"""
-def validified_MC(theta, M=100):
-    np.random.seed(42)
-    logR_real_data = -joint(theta) - MAX_LOGLIK_JOINT[penalty]
+
+
+def _count_below(theta, logR_real_data, paths):
+    """Number of simulated paths Z with R(Z, theta) <= R(z^n, theta)."""
     n_stat = len(statio_data)
-
     count = 0
-    for _ in range(M):
-        x0 = np.random.normal(0.25, 0.2)
-        # we generate until 2020 as the real data
-        Z = X_traj(all_params(theta), x0, border, t_end=2020)["X"] #n is defined in constants.py
-        statio_Z = Z[:n_stat]
-        non_statio_Z = Z[n_stat:]
-        nll = lambda pars: joint(pars, statio_Z, non_statio_Z)
-        #max_loglik, _, _ = MLE(nll, params, theta)
-        #count += (-nll(theta) - max_loglik) <= logR_real_data
-        nll_at_theta = nll(theta)
-        threshold = -nll_at_theta - logR_real_data # max_loglik must be >= this
-        
-        def early_stop_nll(pars):
-            val = joint(pars, statio_Z, non_statio_Z)
-            if -val >= threshold:
-                raise StopOptimization()
-            return val
-
-        try:
-            max_loglik, _, _ = MLE(early_stop_nll, params, theta)
-            count += (-nll_at_theta - max_loglik) <= logR_real_data
-        except StopOptimization:
-            count += 1
-    return -np.log(count / M) if count > 0 else np.inf
-
-"""
-from utils import X_traj_batch
-
-def validified_MC(theta, M=100, t_start=1870.0, t_end=2020.0, delta_t=1.0 / 12.0):
-    rng = np.random.default_rng(42)
-    logR_real_data = -joint(theta) - MAX_LOGLIK_JOINT[penalty]
-    n_stat = len(statio_data)
-
-    # Pre-generate initial states and standard normal noise for all M simulations
-    n_steps = int(round((t_end - t_start) / delta_t))
-    x0_all = rng.normal(0.25, 0.2, size=M)
-    noise_matrix = rng.standard_normal((M, n_steps))
-
-    # Run all M simulations at once
-    X_all, end_idx = X_traj_batch(
-        all_params(theta),
-        x0_all,
-        noise_matrix,
-        border=border,
-        t_start=t_start,
-        delta_t=delta_t,
-    )
-
-    count = 0
-    for i in range(M):
-        Z = X_all[i, :end_idx[i]]
-        statio_Z = Z[:n_stat]
-        non_statio_Z = Z[n_stat:]
+    for Z in paths:
+        statio_Z, non_statio_Z = Z[:n_stat], Z[n_stat:]
 
         nll_at_theta = joint(theta, statio_Z, non_statio_Z)
-        threshold = -nll_at_theta - logR_real_data  # max_loglik must be >= this
+        threshold = -nll_at_theta - logR_real_data  # indicator = 1 iff max_loglik >= threshold
 
         def early_stop_nll(pars):
             val = joint(pars, statio_Z, non_statio_Z)
@@ -232,8 +182,40 @@ def validified_MC(theta, M=100, t_start=1870.0, t_end=2020.0, delta_t=1.0 / 12.0
             count += (-nll_at_theta - max_loglik) <= logR_real_data
         except StopOptimization:
             count += 1
+    return count
+
+
+_POOL = None  # worker processes of validified_MC, created at the first call with n_proc > 1
+
+
+def validified_MC(theta, M=200, sub=10, n_proc=1):
+    """Monte Carlo validified possibility, returned as -log:
+    pi(theta) = 1/M sum_m 1{R(Z_m, theta) <= R(z^n, theta)},  Z_m ~ P_theta.
+    n_proc > 1 splits the paths between n_proc processes (keep 1 in run_experiments,
+    which already runs one theta per core)."""
+    global _POOL
+    rng = np.random.default_rng(42)  # same noise for every theta
+    logR_real_data = -joint(theta) - MAX_LOGLIK_JOINT[penalty]
+
+    # `sub` Euler steps per month (1 step per month biases the MLE of alpha and sigma2),
+    # then one point per month: n points, like the real data
+    x0_all = rng.normal(0.25, 0.2, size=M)
+    noise_matrix = rng.standard_normal((M, (n - 1) * sub))
+    X_all, end_idx = X_traj_batch(all_params(theta), x0_all, noise_matrix, border=border,
+                                  t_start=start_year, delta_t=delta_t / sub)
+    tipped = X_all[np.arange(M), end_idx - 1] <= border
+    paths = X_all[~tipped, ::sub]  # tipped before the end of the data: indicator 0
+
+    if n_proc == 1:
+        count = _count_below(theta, logR_real_data, paths)
+    else:
+        if _POOL is None:
+            _POOL = ProcessPoolExecutor(n_proc)
+        chunks = np.array_split(paths, n_proc)
+        count = sum(_POOL.map(_count_below, [theta] * n_proc, [logR_real_data] * n_proc, chunks))
 
     return -np.log(count / M) if count > 0 else np.inf
+
 
 if __name__ == "__main__":
     theta = [3.0454761739373595, 0.2335009682985372, 0.2797887859563628, 128.2461442288979, 0.9999999989915622] #near MLE for penalized Baseline, value is 1.0

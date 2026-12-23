@@ -64,12 +64,12 @@ bounds = {
     "a":      (0.01, 2.0),     # (0.1, 2.0) previously
 }
 
-grid_points = 30 #50
+grid_points = 50
 intervals = {p: np.linspace(*bounds[p], grid_points) for p in params}
 
 # starting points of the MLE (MLE of earlier runs, for faster computations)
 INIT_PARAMS = {
-    "Baseline":      [3.0454761739373595, 0.2335009682985372, 0.2797887859563628, 128.2461442288979, 0.9999999989915622],  # Baseline no pen
+    "Baseline":      [3.0454761739373595, 0.2335009682985372, 0.2797887859563628, 128.2461442288979, 0.9999999989915622],  # Baseline pen
     "Widened":       [2.893057666061213, 0.24334405914888377, 0.2786213721440235, 160.76727795303714, 0.689758183155577],    # Widened pen
     "FP_transition": [2.509293988487569, 0.24628604442137256, 0.24206991534138944, 163.42645161400844, 0.5786670703952472],
 }
@@ -109,7 +109,7 @@ FP_N, FP_STEPS = 100, 80       # TODO: resolution halved for speed, increase for
 # Experiments
 # =============================================================================
 
-N_T_POINTS = 30 #50                                    # T grid of possibility / necessity
+N_T_POINTS = 50 #50                                    # T grid of possibility / necessity
 T_VALUES = np.linspace(2020, end_year, num=N_T_POINTS)
 FREEZE_THRESHOLD = 0.99        # possibility / necessity no longer computed once above
 
