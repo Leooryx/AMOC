@@ -26,7 +26,7 @@ n = len(df)
 delta_t = 1 / 12
 start_year = 1870
 t0 = 1924.0          # start of the ramp of lambda(t)
-end_year = 2300      #TODO: modify for possibility-necessity graph!
+end_year = 2200      #TODO: modify for possibility-necessity graph!
 border = -14         # absorbing boundary of the simulations and of the tipping FP solver
 
 full_time_seq = start_year + delta_t * np.arange(n)
@@ -57,11 +57,11 @@ T_OBS = full_time_seq[::3]
 params = ["alpha", "mu", "sigma2", "tau", "a"]
 
 bounds = {
-    "alpha":  (1.0, 5.0),
-    "mu":     (0.0, 1.0),
-    "sigma2": (0.01, 1.0),
-    "tau":    (100.0, 1000),   # (100.0, 220.0) previously
-    "a":      (0.01, 2.0),     # (0.1, 2.0) previously
+    "alpha":  (1.5, 4.0),
+    "mu":     (0.1, 0.4),
+    "sigma2": (0.2, 0.4),
+    "tau":    (100, 300),   #tau cannot be lower than 100 otherwise tip could occur before end of observations!
+    "a":      (0.01, 2.0),     
 }
 
 grid_points = 50
@@ -78,7 +78,7 @@ INIT_PARAMS = {
 # Likelihoods
 # =============================================================================
 
-penalty = False       # penalty on small A in the Strang pseudo-likelihood
+penalty = True       # penalty on small A in the Strang pseudo-likelihood
 
 # max log-likelihood of joint` used by the chi2 validification
 MAX_LOGLIK_JOINT = {True: 2682.973216054774, False: 2683.733594608748}
