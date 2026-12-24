@@ -78,7 +78,7 @@ INIT_PARAMS = {
 # Likelihoods
 # =============================================================================
 
-penalty = True       # penalty on small A in the Strang pseudo-likelihood
+penalty = False       # penalty on small A in the Strang pseudo-likelihood
 
 # max log-likelihood of joint` used by the chi2 validification
 MAX_LOGLIK_JOINT = {True: 2682.973216054774, False: 2683.733594608748}
