@@ -395,7 +395,7 @@ def _joint_profile_row_worker(args):
             theta[ib] = val_b
             return likelihood(list(theta))
 
-        res = minimize(obj, x0, method=optimizer, bounds=free_bounds) #, options=NM_OPTIONS)
+        res = minimize(obj, x0, method=optimizer, bounds=free_bounds, options=NM_OPTIONS)
         return float(np.exp(-res.fun - max_loglik_global)), np.asarray(res.x, float)
 
     out = np.zeros(len(vals_b))
@@ -539,7 +539,7 @@ def possibility_tipping_before(T, values, max_loglik_global, exp_name):
     def objective(theta):
         return -possibility_theta_5d(theta, T, max_loglik_global, exp_name)
 
-    res = minimize(objective, x0=values, method=optimizer, bounds=b(params)) #, options=NM_OPTIONS)
+    res = minimize(objective, x0=values, method=optimizer, bounds=b(params), options=NM_OPTIONS)
     return {"possibility": -res.fun, "best_theta_5d": res.x, "optimizer": res}
 
 
@@ -551,7 +551,7 @@ def necessity_tipping_before(T, values, max_loglik_global, exp_name):
         log_post = -likelihood(theta) - max_loglik_global
         return -(log_post + log_survival_fp(theta, T, t0))
 
-    res = minimize(log_objective, x0=values, method=optimizer, bounds=b(params)) #, options=NM_OPTIONS)
+    res = minimize(log_objective, x0=values, method=optimizer, bounds=b(params), options=NM_OPTIONS)
     max_poss_contrary = float(np.exp(-res.fun))
     return {"necessity": 1.0 - max_poss_contrary, "best_theta_5d": res.x}
 
