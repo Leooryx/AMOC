@@ -3,9 +3,9 @@
 # '*' = the possibility is still above the threshold at the edge of the grid:
 #       the true bound lies beyond the grid (widen intervals[p] in constants.py)
 # param	MLE	lower	upper
-alpha	3.12314	2.22698	3.8676
-mu	0.234785	0.161709	0.301776
-sigma2	0.280488	0.246766	0.31898
-tau	128.951	100*	209.905
-a	1.0055	0.338783	1.75653
-t_c	2052.95	2024*	2133.91
+alpha	3.04548	2.40343	3.7051
+mu	0.233501	0.17949	0.286811
+sigma2	0.279789	0.256245	0.307619
+tau	128.246	100.525	198.367
+a	1	0.605376	1.55462
+t_c	2052.25	2024.52	2122.37

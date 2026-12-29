@@ -188,7 +188,7 @@ def _count_below(theta, logR_real_data, paths):
 _POOL = None  # worker processes of validified_MC, created at the first call with n_proc > 1
 
 
-def validified_MC(theta, M=200, sub=10, n_proc=1):
+def validified_MC(theta, M=200, sub=10, n_proc=2):
     """Monte Carlo validified possibility, returned as -log:
     pi(theta) = 1/M sum_m 1{R(Z_m, theta) <= R(z^n, theta)},  Z_m ~ P_theta.
     n_proc > 1 splits the paths between n_proc processes (keep 1 in run_experiments,
@@ -214,7 +214,7 @@ def validified_MC(theta, M=200, sub=10, n_proc=1):
         chunks = np.array_split(paths, n_proc)
         count = sum(_POOL.map(_count_below, [theta] * n_proc, [logR_real_data] * n_proc, chunks))
 
-    return -np.log(count / M) if count > 0 else np.inf
+    return -np.log(count / M) if count > 0 else 9999  #a big value to avoid inf
 
 
 if __name__ == "__main__":

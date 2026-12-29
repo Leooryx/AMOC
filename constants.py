@@ -108,7 +108,7 @@ FP_N, FP_STEPS = 100, 80       # TODO: resolution halved for speed, increase for
 # Experiments
 # =============================================================================
 
-N_T_POINTS = 50 #50                                    # T grid of possibility / necessity
+N_T_POINTS = 50                                    # T grid of possibility / necessity
 T_VALUES = np.linspace(2020, end_year, num=N_T_POINTS)
 FREEZE_THRESHOLD = 0.99        # possibility / necessity no longer computed once above
 
@@ -119,3 +119,4 @@ N_ENRICHED, Z_MAX = 50, 3.0    # 2D grids of the matrix of marginals
 CI_LEVEL = 0.95                # credibility level of the intervals
 
 NM_OPTIONS = {"xatol": 1e-3, "fatol": 1e-3}   # Nelder-Mead tolerances
+LB_OPTIONS = {"ftol": 1e-5, "gtol": 1e-5}

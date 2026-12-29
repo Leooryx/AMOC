@@ -1,0 +1,11 @@
+# valid_chi: 95% credibility intervals (alpha-cut of the marginal possibility at 0.05)
+# t_c = tau + 1924
+# '*' = the possibility is still above the threshold at the edge of the grid:
+#       the true bound lies beyond the grid (widen intervals[p] in constants.py)
+# param	MLE	lower	upper
+alpha	3.04548	2.28084	3.8031
+mu	0.233501	0.163733	0.300516
+sigma2	0.279789	0.247951	0.317372
+tau	128.246	100*	239.059
+a	1	0.432633	1.67648
+t_c	2052.25	2024*	2163.06

@@ -36,7 +36,7 @@ def _finish_profiles(fig, axes, pic_name, title, legend_fontsize=None):
         ax.grid(True, linestyle=":", alpha=0.5)
         if idx == 0:
             ax.set_ylabel("Possibility ", fontsize=12)
-            ax.legend(loc="upper right", fontsize=legend_fontsize)
+            ax.legend(loc="upper left", fontsize=legend_fontsize)
 
     plt.suptitle(title, fontsize=10, fontweight="bold")
     plt.tight_layout()
