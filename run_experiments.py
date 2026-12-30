@@ -50,7 +50,7 @@ from tqdm import tqdm
 
 from constants import (RESULTS_DIR, OUTPUTS_DIR, t0, border, delta_t, params, bounds, intervals,
                        INIT_PARAMS, T_VALUES, FREEZE_THRESHOLD, PROFILE_THRESHOLD, NO_CUTOFF_PARAMS,
-                       N_ENRICHED, Z_MAX, CI_LEVEL, NM_OPTIONS, LB_OPTIONS)
+                       N_ENRICHED, Z_MAX, CI_LEVEL, NM_OPTIONS, LB_OPTIONS, penalty)
 from utils import b, MLE, profile_point, credibility_interval, proba_tipping_threshold, X_traj, all_params
 from likelihoods import LIKELIHOODS
 from fp_solver import proba_tip_before_fp, log_survival_fp, solve_from_t0
@@ -59,13 +59,14 @@ from plot_functions import (plot_profiles, plot_profiles_matrix, plot_poss_nec, 
                             plot_compare_marginals)
 
 
-EXPERIMENTS = ["valid_chi", "valid_MC"]            # among "Baseline", "Widened", "FP_transition", "valid_chi", "valid_MC"
+EXPERIMENTS = ["Baseline", "valid_chi", "valid_MC"]            # among "Baseline", "Widened", "FP_transition", "valid_chi", "valid_MC"
 MATRIX_PLOT = False                  # 5x5 matrix of 2D marginals instead of one row of 1D marginals
 COMPARED = ("valid_chi", "valid_MC")   # experiments compared in results/outputs/
 BOX_SIZES = [5]                      # years per bin of the histograms
 
 
-optimizer = "L-BFGS-B"
+optimizer = "Nelder-Mead"
+optim_options = NM_OPTIONS
 
 
 # =============================================================================
@@ -224,7 +225,7 @@ def _profile_point_worker(args):
     other_inits = x0 if x0 is not None else [best_params[p] for p in other_params]
 
     res = profile_point(LIKELIHOODS[exp_name], params.index(target_param), val,
-                        other_bounds, other_inits, options=LB_OPTIONS)
+                        other_bounds, other_inits, options=optim_options)
     return target_param, i, float(np.exp(-res.fun - max_loglik_global)), [float(v) for v in res.x]
 
 
@@ -395,7 +396,7 @@ def _joint_profile_row_worker(args):
             theta[ib] = val_b
             return likelihood(list(theta))
 
-        res = minimize(obj, x0, method=optimizer, bounds=free_bounds, options=LB_OPTIONS)
+        res = minimize(obj, x0, method=optimizer, bounds=free_bounds, options=optim_options)
         return float(np.exp(-res.fun - max_loglik_global)), np.asarray(res.x, float)
 
     out = np.zeros(len(vals_b))
@@ -539,7 +540,7 @@ def possibility_tipping_before(T, values, max_loglik_global, exp_name):
     def objective(theta):
         return -possibility_theta_5d(theta, T, max_loglik_global, exp_name)
 
-    res = minimize(objective, x0=values, method=optimizer, bounds=b(params), options=LB_OPTIONS)
+    res = minimize(objective, x0=values, method=optimizer, bounds=b(params), options=optim_options)
     return {"possibility": -res.fun, "best_theta_5d": res.x, "optimizer": res}
 
 
@@ -551,7 +552,7 @@ def necessity_tipping_before(T, values, max_loglik_global, exp_name):
         log_post = -likelihood(theta) - max_loglik_global
         return -(log_post + log_survival_fp(theta, T, t0))
 
-    res = minimize(log_objective, x0=values, method=optimizer, bounds=b(params), options=LB_OPTIONS)
+    res = minimize(log_objective, x0=values, method=optimizer, bounds=b(params), options=optim_options)
     max_poss_contrary = float(np.exp(-res.fun))
     return {"necessity": 1.0 - max_poss_contrary, "best_theta_5d": res.x}
 
@@ -738,7 +739,7 @@ def run_experiment(exp_name):
     paths["dir"].mkdir(parents=True, exist_ok=True)
 
     # 1) MLE
-    init_params = INIT_PARAMS.get(exp_name, INIT_PARAMS["Baseline"])
+    init_params = INIT_PARAMS.get(exp_name, INIT_PARAMS[penalty]["Baseline"])
     max_loglik_global, best_params, other_params = get_mle(exp_name, likelihood, paths["mle"], init_params)
 
     # 2) Marginal possibility profiles

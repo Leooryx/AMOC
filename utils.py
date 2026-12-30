@@ -8,7 +8,7 @@ from scipy.integrate import cumulative_trapezoid
 from scipy.interpolate import interp1d
 from tqdm import tqdm
 
-from constants import t0, delta_t, from_t0, bounds, intervals, border
+from constants import t0, delta_t, from_t0, bounds, intervals, border, LB_OPTIONS, NM_OPTIONS
 
 
 np.random.seed(123)
@@ -239,8 +239,8 @@ def X_traj_batch(
 # =============================================================================
 
 def MLE(function, params, init_params):
-    #res = minimize(function, init_params, method="Nelder-Mead", bounds=b(params), options={"fatol": 1e-3, "xatol": 1e-3})
-    res = minimize(function, init_params, method="L-BFGS-B", bounds=b(params), options={"ftol": 1e-3, "gtol": 1e-3})
+    #res = minimize(function, init_params, method="Nelder-Mead", bounds=b(params), options=NM_OPTIONS)
+    res = minimize(function, init_params, method="L-BFGS-B", bounds=b(params), options=LB_OPTIONS)
 
     max_loglik = -res.fun
     best_params = dict(zip(params, res.x))
@@ -262,8 +262,9 @@ def profile_point(function, target_idx, val, other_bounds, other_inits, options=
         full_pars = list(pars_free)
         full_pars.insert(target_idx, val)  # re-insert fixed value at original index
         return function(full_pars)
-
-    return minimize(obj, other_inits, method="Nelder-Mead", bounds=other_bounds, options=options)
+    #res = minimize(obj, other_inits, method="Nelder-Mead", bounds=other_bounds, options=NM_OPTIONS)
+    res = minimize(obj, other_inits, method="L-BFGS-B", bounds=other_bounds, options=LB_OPTIONS)
+    return res
 
 
 def marg(function, params, max_loglik, best_params):
